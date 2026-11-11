@@ -16,7 +16,7 @@ final class OpenSubsonicClient {
 
     /// 协议版本：1.16.1 覆盖 OpenSubsonic 与绝大多数 Subsonic 实现
     private let apiVersion = "1.16.1"
-    private let clientName = "NasTune"
+    private let clientName = "MTune"
 
     init(config: NASConnection, session: URLSession = .shared,
          credential: @escaping () -> String?) {
@@ -185,7 +185,7 @@ final class OpenSubsonicClient {
         let url = try viewURL("stream", extra: ["id": id])
         // 认证参数已在 URL query 中，AVPlayer 直接 GET 即可
         return NASPlayback(url: url,
-                           headers: ["User-Agent": "NasTune/3.1 (iOS)"],
+                           headers: ["User-Agent": "MTune/3.1 (iOS)"],
                            channel: .subsonic, sessionScoped: false)
     }
 

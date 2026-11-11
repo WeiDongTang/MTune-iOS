@@ -1535,7 +1535,7 @@ struct BeansSoftwareVolumeSheet: View {
                             .foregroundStyle(Color.beansComment)
                     }
 
-                    Text("只调整 NasTune 的播放音量，不改变系统音量。适合和其他音频同时播放时降低背景音。")
+                    Text("只调整 MTune 的播放音量，不改变系统音量。适合和其他音频同时播放时降低背景音。")
                         .font(BeansFont.appFont(13))
                         .foregroundStyle(Color.beansComment)
                         .fixedSize(horizontal: false, vertical: true)

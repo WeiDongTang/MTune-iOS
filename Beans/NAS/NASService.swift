@@ -3,7 +3,7 @@ import Security
 
 // MARK: - Keychain（密码不落 UserDefaults）
 private enum NASKeychain {
-    static let service = "cn.nastune.ios.sideload.nas"
+    static let service = "cn.mtune.ios.sideload.nas"
     static let account = "nas-password"
 
     static func save(_ password: String) {

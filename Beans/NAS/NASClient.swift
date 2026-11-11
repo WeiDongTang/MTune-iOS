@@ -4,17 +4,37 @@ import Foundation
 /// 群晖各 API 的 cgi 路径与版本跨 DSM 版本会变，一律运行时探测，不硬编码。
 private struct NASAPIInfo {
     var paths: [String: String] = [:]
-    var versions: [String: Int] = [:]
+    var minVersions: [String: Int] = [:]
+    var maxVersions: [String: Int] = [:]
 
     init(json: [String: Any]) {
         for (key, value) in json {
             guard let e = value as? [String: Any] else { continue }
             if let p = e["path"] as? String { paths[key] = p }
-            if let v = e["maxVersion"] as? Int { versions[key] = v }
+            if let v = e["minVersion"] as? Int { minVersions[key] = v }
+            if let v = e["maxVersion"] as? Int { maxVersions[key] = v }
         }
     }
     func path(for api: String) -> String { paths[api] ?? "entry.cgi" }
-    func version(for api: String, fallback: Int) -> Int { versions[api] ?? fallback }
+    /// 取 min(首选, 服务端 max)，且不低于服务端 min（DSM 各版本 API 版本会漂移）。
+    func version(for api: String, preferred: Int) -> Int {
+        guard let maxV = maxVersions[api] else { return preferred }
+        return max(min(preferred, maxV), minVersions[api] ?? 1)
+    }
+    /// 只接受 webapi 下的相对 .cgi 路径，防止服务端下发的 path 把请求带去别处。
+    func safePath(for api: String, fallback: String) -> String {
+        let p = paths[api] ?? fallback
+        guard p.hasSuffix(".cgi"), !p.hasPrefix("/") else { return fallback }
+        let segments = p.split(separator: "/", omittingEmptySubsequences: false)
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        guard segments.allSatisfy({ s in
+            !s.isEmpty && s != "." && s != ".." &&
+            s.unicodeScalars.allSatisfy({ $0.isASCII && allowed.contains($0) })
+        }) else { return fallback }
+        return p
+    }
+    /// 套件未安装 / 未启动时，DSM 根本不报这些接口。
+    var hasAudioStation: Bool { paths.keys.contains { $0.hasPrefix("SYNO.AudioStation.") } }
 }
 
 // MARK: - 文件层条目（File Station / WebDAV 通道）
@@ -70,10 +90,11 @@ final class NASClient {
             URLQueryItem(name: "api", value: "SYNO.API.Info"),
             URLQueryItem(name: "version", value: "1"),
             URLQueryItem(name: "method", value: "query"),
+            // DSM 的 SYNO.API.Info 支持前缀匹配（末尾带 "."）：一次查出 Auth、
+            // 全部 AudioStation.* 与 FileStation.* 接口的真实 cgi 路径与版本范围，
+            // 不再逐个硬编码，避免 DSM 升级后路径 / 版本漂移导致的连不上。
             URLQueryItem(name: "query", value:
-                "SYNO.API.Auth,SYNO.FileStation.List,SYNO.FileStation.Download,SYNO.FileStation.Upload," +
-                "SYNO.AudioStation.Song,SYNO.AudioStation.Cover,SYNO.AudioStation.Stream," +
-                "SYNO.AudioStation.Lyrics,SYNO.AudioStation.Search")
+                "SYNO.API.Auth,SYNO.AudioStation.,SYNO.FileStation.")
         ]
         guard let url = comps?.url else { throw NASError.invalidURL }
         let (data, _) = try await session.data(from: url)
@@ -86,19 +107,52 @@ final class NASClient {
 
     private func login() async throws {
         guard let password = credential(), !password.isEmpty else { throw NASError.notConfigured }
-        let url = try cgiURL(api: "SYNO.API.Auth", method: "login", version: 6, extra: [
+        // 关键修复（依据 primuse SynologyAudioStationAPI）：
+        // 1) session 必须是 "AudioStation"。DSM 用会话名区分套件，用自定义名
+        //    （原为 "MTune"）登录拿到的 _sid 访问 SYNO.AudioStation.* 会返回 402 权限被拒绝。
+        // 2) 登录固定走 auth.cgi（DSM 7 虽在 API.Info 里把 Auth 报成 entry.cgi，旧入口仍有效）。
+        // 3) 用 POST + form-urlencoded，避免中文 / 特殊字符密码在 GET query 里被编码扭曲，
+        //    造成迷惑性的 400「账号或密码错误」。
+        let base = try baseURL()
+        guard let url = URL(string: base.absoluteString + "/webapi/auth.cgi") else {
+            throw NASError.invalidURL
+        }
+        let authVersion = apiInfo?.version(for: "SYNO.API.Auth", preferred: 7) ?? 7
+        let form: [String: String] = [
+            "api": "SYNO.API.Auth",
+            "version": "\(authVersion)",
+            "method": "login",
             "account": config.account,
             "passwd": password,
-            "session": "NasTune",
+            "session": "AudioStation",
             "format": "sid"
-        ])
-        let (data, _) = try await session.data(from: url)
+        ]
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.httpBody = Self.formEncoded(form).data(using: .utf8)
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw NASError.http(http.statusCode)
+        }
         let json = try Self.parseEnvelope(data, api: "SYNO.API.Auth")
         guard let body = json["data"] as? [String: Any],
               let token = body["sid"] as? String else {
             throw NASError.loginFailed("未返回 sid")
         }
         sid = token
+    }
+
+    /// RFC 3986 非保留字符以外的字节一律转义（空格→%20 而非 +），DSM 按表单规则解一次即还原。
+    private static func formEncoded(_ parameters: [String: String]) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        // 稳定顺序，便于排查
+        return parameters.keys.sorted().compactMap { key -> String? in
+            guard let name = key.addingPercentEncoding(withAllowedCharacters: allowed),
+                  let value = parameters[key]?.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+            return "\(name)=\(value)"
+        }.joined(separator: "&")
     }
 
     /// 会话失效时清空，下一次 ensureSession 会重新登录
@@ -135,11 +189,18 @@ final class NASClient {
     }
 
     private func probeAudioStation() async throws {
+        // ensureSession 内部会先跑 SYNO.API.Info 前缀探测，拿到全部 AudioStation.* 接口。
         try await ensureSession()
+        // 套件未安装 / 未启动时 DSM 不上报任何 AudioStation 接口，
+        // 此时直接给出明确原因，不必等到登录后再吃一个含糊的 402。
+        if let info = apiInfo, !info.hasAudioStation {
+            throw NASError.audioStationUnavailable("DSM 未上报 SYNO.AudioStation.* 接口，请确认已安装并启用 Audio Station 套件")
+        }
         let url = try audioStationCGI(cgi: "song.cgi", api: "SYNO.AudioStation.Song",
                                       method: "list", version: 3,
                                       extra: ["limit": "1", "offset": "0",
-                                              "additional": "song_tag,song_audio"])
+                                              "library": "all",
+                                              "additional": "song_tag,song_audio,song_rating"])
         let (data, _) = try await session.data(from: url)
         let json = try Self.parseEnvelope(data, api: "SYNO.AudioStation.Song")
         guard let body = json["data"] as? [String: Any], body["songs"] != nil else {
@@ -157,9 +218,10 @@ final class NASClient {
         for _ in 0..<maxPages {
             let url = try audioStationCGI(
                 cgi: "song.cgi", api: "SYNO.AudioStation.Song", method: "list", version: 3,
-                extra: ["limit": "\(limit)", "offset": "\(offset)",
+                // library=all 同时覆盖共享曲库与个人曲库；个人曲库未开启时等价于 shared。
+                extra: ["limit": "\(limit)", "offset": "\(offset)", "library": "all",
                         "additional": "song_tag,song_audio,song_rating",
-                        "sort_by": "title", "sort_direction": "asc"])
+                        "sort_by": "title", "sort_direction": "ASC"])
             let (data, _) = try await session.data(from: url)
             let json = try Self.parseEnvelope(data, api: "SYNO.AudioStation.Song")
             guard let body = json["data"] as? [String: Any],
@@ -258,7 +320,7 @@ final class NASClient {
         case .audioStation(let songID):
             let url = try audioStationCGI(cgi: "stream.cgi", api: "SYNO.AudioStation.Stream",
                                           method: "stream", version: 2, extra: ["id": songID])
-            var headers: [String: String] = ["User-Agent": "NasTune/3.1 (iOS)"]
+            var headers: [String: String] = ["User-Agent": "MTune/3.1 (iOS)"]
             if let sid = sid { headers["Cookie"] = "sid=\(sid)" }
             return NASPlayback(url: url, headers: headers,
                                channel: .audioStation, sessionScoped: true)
@@ -266,7 +328,7 @@ final class NASClient {
         case .file(let path):
             // WebDAV 原生 Range，Basic Auth 透传；不依赖 _sid 的短时超时
             guard let url = webDAVURL(for: path) else { throw NASError.invalidURL }
-            var headers: [String: String] = ["User-Agent": "NasTune/3.1 (iOS)"]
+            var headers: [String: String] = ["User-Agent": "MTune/3.1 (iOS)"]
             if let account = Optional(config.account), let password = credential(),
                let auth = "\(account):\(password)".data(using: .utf8) {
                 headers["Authorization"] = "Basic \(auth.base64EncodedString())"
@@ -301,12 +363,12 @@ final class NASClient {
     private func cgiURL(api: String, method: String, version: Int,
                         extra: [String: String]) throws -> URL {
         let base = try baseURL()
-        let path = apiInfo?.path(for: api) ?? "entry.cgi"
+        let path = apiInfo?.safePath(for: api, fallback: "entry.cgi") ?? "entry.cgi"
         var comps = URLComponents(url: base.appendingPathComponent("webapi/\(path)"),
                                   resolvingAgainstBaseURL: false)
         var items = [
             URLQueryItem(name: "api", value: api),
-            URLQueryItem(name: "version", value: "\(apiInfo?.version(for: api, fallback: version) ?? version)"),
+            URLQueryItem(name: "version", value: "\(apiInfo?.version(for: api, preferred: version) ?? version)"),
             URLQueryItem(name: "method", value: method)
         ]
         if let sid = sid { items.append(URLQueryItem(name: "_sid", value: sid)) }
@@ -319,14 +381,16 @@ final class NASClient {
     private func audioStationCGI(cgi: String, api: String, method: String,
                                  version: Int, extra: [String: String]) throws -> URL {
         let base = try baseURL()
-        let discovered = apiInfo?.path(for: api)
-        let path = (discovered?.isEmpty == false && discovered != "entry.cgi")
-                   ? discovered! : "AudioStation/\(cgi)"
+        // 路径以 SYNO.API.Info 下发为准（只读 webapi 下相对 .cgi），fallback 到套件默认路径；
+        // 版本与服务端 min/max 协商，避免 DSM 升级后固定版本号被拒绝。
+        let fallback = "AudioStation/\(cgi)"
+        let path = apiInfo?.safePath(for: api, fallback: fallback) ?? fallback
+        let negotiated = apiInfo?.version(for: api, preferred: version) ?? version
         var comps = URLComponents(url: base.appendingPathComponent("webapi/\(path)"),
                                   resolvingAgainstBaseURL: false)
         var items = [
             URLQueryItem(name: "api", value: api),
-            URLQueryItem(name: "version", value: "\(version)"),
+            URLQueryItem(name: "version", value: "\(negotiated)"),
             URLQueryItem(name: "method", value: method)
         ]
         if let sid = sid { items.append(URLQueryItem(name: "_sid", value: sid)) }

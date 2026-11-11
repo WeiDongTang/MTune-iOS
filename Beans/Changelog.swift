@@ -75,9 +75,28 @@ enum ChangelogStore {
 
     static let logs: [VersionLog] = [
         VersionLog(
+            id: "3.3.0",
+            version: "3.3.0",
+            title: "MTune",
+            features: [
+                "升级到 3.3.0，App 全面统一命名为 MTune，图标、产物与下载目录同步更新",
+                "新增可选的自建后端：Docker 一键部署，配深色科技风管理后台与汽水音乐解析",
+                "设备、反馈、公告、下载授权、专属 ID 等能力接入同一域名，凭证只在服务端配置",
+                "后端没部署好也照常用：离线无感、异常数据不会锁死下载或误判设备",
+                "依开源项目真实协议修复群晖 402 权限与飞牛鉴权，NAS 连接更稳（不涉及新增来源类型）",
+                "未签名 IPA 直发 GitHub Releases，下载安装更方便"
+            ],
+            fixes: [
+                "下载完成不再自动弹出分享面板，文件统一登记到「我的 → 下载管理」中查看 / 分享 / 删除 / 清空",
+                "修复关闭分享后文件被删除、导致下载管理里找不到歌曲的根因",
+                "删除「我的 → 问题反馈」下方多余的注释小字",
+                "修复后端异常数据可能把下载权限锁死或把设备误判为拉黑的问题"
+            ]
+        ),
+        VersionLog(
             id: "3.2.0",
             version: "3.2.0",
-            title: "NasTune",
+            title: "MTune",
             features: [
                 "新增「下载管理」：查看、分享、删除已下载歌曲，支持一键清空",
                 "全新单音符 App 图标：深蓝紫底 + 霓虹渐变，现代简约",
@@ -94,7 +113,7 @@ enum ChangelogStore {
         VersionLog(
             id: "3.1.0",
             version: "3.1.0",
-            title: "NasTune",
+            title: "MTune",
             features: [
                 "新增飞牛 NAS 原生音乐接入与 OpenSubsonic / Subsonic 通用协议",
                 "「NAS 连接」支持群晖 / 飞牛 / 通用协议三种服务类型切换",
@@ -111,7 +130,7 @@ enum ChangelogStore {
         VersionLog(
             id: "3.0.0",
             version: "3.0.0",
-            title: "NasTune",
+            title: "MTune",
             features: [
                 "基于开源项目重构，最低支持 iOS 16",
                 "支持群晖 NAS（Audio Station / WebDAV / File Station）与第三方音源",

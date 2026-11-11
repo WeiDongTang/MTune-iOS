@@ -54,7 +54,7 @@ final class BeansLogger: ObservableObject {
     }()
 
     private init() {
-        log("NasTune 启动（版本 \(Self.appVersion)）", level: .info)
+        log("MTune 启动（版本 \(Self.appVersion)）", level: .info)
     }
 
     static var appVersion: String {
@@ -105,7 +105,7 @@ final class BeansLogger: ObservableObject {
 
     private var logDirectory: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("NasTuneLogs", isDirectory: true)
+            .appendingPathComponent("MTuneLogs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -14,7 +14,7 @@ final class RelatedAlbumsCache {
     private let storageKey = "beans.relatedAlbumsCache.v1"
     private let lock = NSLock()
     private let persistenceQueue = DispatchQueue(
-        label: "NasTune.RelatedAlbumsCache.persistence",
+        label: "MTune.RelatedAlbumsCache.persistence",
         qos: .utility
     )
     private var entries: [String: Entry]

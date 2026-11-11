@@ -2,11 +2,18 @@ import Foundation
 import CryptoKit
 
 // MARK: - 飞牛 NAS 原生音乐 API 客户端
-/// 网关：http(s)://HOST:5666/music/api/v1（fnOS「音乐」应用）。
-/// 登录：/user/password-login（密码 SHA256），成功后持有 token；
-/// 统一信封 { code, msg, data }，code == 120001 表示 token 失效需重新登录。
-/// 说明：这是非公开接口，字段随固件版本可能变化，故全部做防御式多字段名解析；
-/// 若失败，请在「NAS 连接」中改用 OpenSubsonic（飞牛音桥）通用协议。
+/// 协议依据：primuse `FnMusicAPIProtocol` / `FnMusicAPI`（飞牛音乐 Web 端请求）。
+/// 网关：`http(s)://HOST:5666/music/api/v1`。
+/// 登录：`POST /user/password-login`，body = {username, password: SHA256hex, deviceId}，
+///       成功返回 `data.userToken`。
+/// 鉴权：后续每个请求都必须带
+///       ① `Cookie: music-token=<userToken>`；
+///       ② `authx` 签名头 = `nonce=<6位>&timestamp=<毫秒>&sign=<MD5>`，
+///          sign = MD5(prefix _ path _ nonce _ timestamp _ MD5(payload) _ key)，
+///          GET 的 payload 为规范化 query，非 GET 为原始 body 字节。
+/// 列库：`GET /track/list?page=&size=&sort=createdAt,asc`，列表在 `data.list`。
+/// 说明：非公开接口，固件升级可能调整；解析一律防御式多字段名。
+///       若失败，请在「NAS 连接」中改用 OpenSubsonic（飞牛音桥）通用协议。
 final class FeiNiuClient {
 
     private(set) var config: NASConnection
@@ -16,6 +23,15 @@ final class FeiNiuClient {
 
     private(set) var activeChannel: NASActiveChannel = .unknown
     private(set) var channelNote: String = "尚未连接飞牛 NAS 音乐服务。"
+
+    // MARK: - 协议常量（与飞牛 Web 端签名一致）
+    private static let apiPath = "/music/api/v1"
+    private static let authxSigningPrefix = "NDzZTVxnRKP8Z0jXg1VAMonaG8akvh"
+    private static let authxClientKey = "6D5602D4-A342-4799-A0F0-BB795E7167D0"
+    private static let deviceIDKey = "mtune.feiniu.device-id.v1"
+    private static let unreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    )
 
     init(config: NASConnection, session: URLSession = .shared,
          credential: @escaping () -> String?) {
@@ -32,7 +48,8 @@ final class FeiNiuClient {
 
     // MARK: - URL 构造
 
-    private func apiURL(_ path: String, query: [String: String] = [:]) throws -> URL {
+    /// 构造 `/music/api/v1/<path>`，query 用与 authx 签名完全相同的规范化编码。
+    private func apiURL(_ path: String, queryItems: [URLQueryItem] = []) throws -> URL {
         guard var comps = URLComponents(string: config.normalizedHost), comps.host != nil else {
             throw NASError.invalidURL
         }
@@ -40,53 +57,141 @@ final class FeiNiuClient {
         if comps.port == nil { comps.port = config.feiniuPort }
         var base = comps.path
         if base.hasSuffix("/") { base.removeLast() }
-        comps.path = base + "/music/api/v1" + path
-        if !query.isEmpty {
-            comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        if base.hasSuffix(Self.apiPath) {
+            // 用户已填完整 API 基址
+        } else if base.hasSuffix("/music") {
+            base += "/api/v1"
+        } else {
+            base += Self.apiPath
         }
+        let endpoint = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        comps.path = endpoint.isEmpty ? base : "\(base)/\(endpoint)"
+        comps.percentEncodedQuery = Self.canonicalQuery(queryItems)
         guard let url = comps.url else { throw NASError.invalidURL }
         return url
     }
 
-    // MARK: - 登录
+    // MARK: - 签名 / 编码工具
+
+    private static func md5Hex(_ data: Data) -> String {
+        Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
 
     private static func sha256Hex(_ string: String) -> String {
-        let digest = SHA256.hash(data: Data(string.utf8))
-        return digest.map { String(format: "%02x", Int($0)) }.joined()
+        SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+
+    /// 与飞牛 Web 端一致：全部源共用同一个设备号（32 位小写 hex），持久化复用。
+    private static func deviceID() -> String {
+        let defaults = UserDefaults.standard
+        if let stored = defaults.string(forKey: deviceIDKey), !stored.isEmpty { return stored }
+        let generated = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        defaults.set(generated, forKey: deviceIDKey)
+        return generated
+    }
+
+    /// 按 name 排序、RFC 3986 非保留字符编码拼 query（同名保持原顺序）。
+    private static func canonicalQuery(_ items: [URLQueryItem]) -> String? {
+        guard !items.isEmpty else { return nil }
+        return items.enumerated().sorted { lhs, rhs in
+            if lhs.element.name != rhs.element.name { return lhs.element.name < rhs.element.name }
+            return lhs.offset < rhs.offset
+        }.map { _, item in
+            let name = item.name.addingPercentEncoding(withAllowedCharacters: unreserved) ?? item.name
+            let raw = item.value ?? ""
+            let value = raw.addingPercentEncoding(withAllowedCharacters: unreserved) ?? raw
+            return "\(name)=\(value)"
+        }.joined(separator: "&")
+    }
+
+    /// 签名只覆盖 `/music/api/v1` 起的规范 API 路径（反代前缀不计入）。
+    private static func authxPath(for url: URL) -> String {
+        let path = url.path
+        guard let range = path.range(of: apiPath, options: .backwards) else { return path }
+        let suffix = path[range.upperBound...]
+        guard suffix.isEmpty || suffix.first == "/" else { return path }
+        return String(path[range.lowerBound...])
+    }
+
+    private static func authxHeader(method: String, url: URL,
+                                    queryItems: [URLQueryItem], bodyData: Data?) -> String {
+        let payload: Data
+        if method.caseInsensitiveCompare("GET") == .orderedSame {
+            let encoded = canonicalQuery(queryItems) ?? ""
+            let plusDecoded = encoded.replacingOccurrences(of: "+", with: " ")
+            payload = Data((plusDecoded.removingPercentEncoding ?? encoded).utf8)
+        } else {
+            payload = bodyData ?? Data()
+        }
+        let payloadHash = md5Hex(payload)
+        let nonce = String(format: "%06d", Int.random(in: 100_000...999_999))
+        let timestamp = String(Int64((Date().timeIntervalSince1970 * 1_000).rounded(.down)))
+        let source = [authxSigningPrefix, authxPath(for: url), nonce, timestamp,
+                      payloadHash, authxClientKey].joined(separator: "_")
+        let sign = md5Hex(Data(source.utf8))
+        return "nonce=\(nonce)&timestamp=\(timestamp)&sign=\(sign)"
+    }
+
+    private static func musicTokenCookie(_ token: String) -> String {
+        let escaped = token.addingPercentEncoding(withAllowedCharacters: unreserved)?
+            .replacingOccurrences(of: "%20", with: "+") ?? token
+        return "music-token=\(escaped)"
+    }
+
+    /// 统一注入 User-Agent / Cookie / authx 签名。
+    private func makeRequest(url: URL, method: String, queryItems: [URLQueryItem],
+                             body: [String: Any]?, includeCookie: Bool) throws -> URLRequest {
+        var bodyData: Data?
+        if let body { bodyData = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("zh-CN", forHTTPHeaderField: "Accept-Language")
+        request.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
+        if let bodyData {
+            request.httpBody = bodyData
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if includeCookie, let t = token, t != "session" {
+            request.setValue(Self.musicTokenCookie(t), forHTTPHeaderField: "Cookie")
+        }
+        request.setValue(
+            Self.authxHeader(method: method, url: url, queryItems: queryItems, bodyData: bodyData),
+            forHTTPHeaderField: "authx"
+        )
+        return request
+    }
+
+    // MARK: - 登录
 
     private func ensureLogin() async throws {
         if token != nil { return }
         guard let password = credential(), !password.isEmpty else { throw NASError.notConfigured }
         let url = try apiURL("/user/password-login")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("NasTune/3.1 (iOS)", forHTTPHeaderField: "User-Agent")
-        // 飞牛登录通常要求密码哈希；同时带上明文字段以兼容不同固件
+        // 飞牛要求：username / password=SHA256hex / deviceId（设备号必填）。
         let body: [String: Any] = [
             "username": config.account,
-            "account": config.account,
             "password": Self.sha256Hex(password),
-            "passwd": Self.sha256Hex(password)
+            "deviceId": Self.deviceID()
         ]
-        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let request = try makeRequest(url: url, method: "POST", queryItems: [],
+                                      body: body, includeCookie: false)
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw NASError.http(http.statusCode)
         }
         let envelope = try Self.parseEnvelope(data)
-        let dataDict = envelope["data"] as? [String: Any] ?? [:]
-        let found = Self.stringValue(dataDict["token"])
-            ?? Self.stringValue(dataDict["access_token"])
+        let payload = envelope["data"] as? [String: Any] ?? [:]
+        // 真实字段名是 userToken；保留多字段兜底以兼容不同固件。
+        let found = Self.stringValue(payload["userToken"])
+            ?? Self.stringValue(payload["token"])
+            ?? Self.stringValue(payload["access_token"])
+            ?? Self.stringValue(payload["user_token"])
+            ?? Self.stringValue(envelope["userToken"])
             ?? Self.stringValue(envelope["token"])
-            ?? Self.stringValue(dataDict["user_token"])
-        guard let t = found, !t.isEmpty else {
-            // 部分实现登录成功但不返回 token，靠 Cookie 维持会话；此处仍视为可用
-            token = "session"
-            return
-        }
-        token = t
+        // 少数固件登录成功但不回 token，靠 Set-Cookie 维持会话；此时借 URLSession 自动携带。
+        token = found ?? "session"
     }
 
     // MARK: - 请求 + 信封解析
@@ -94,35 +199,27 @@ final class FeiNiuClient {
     private func get(_ path: String, query: [String: String] = [:],
                      retryOnExpired: Bool = true) async throws -> [String: Any] {
         try await ensureLogin()
-        var url = try apiURL(path, query: query)
-        // token 同时放 query 与 header，兼容不同实现
-        var queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if let t = token, t != "session" {
-            queryItems.append(URLQueryItem(name: "token", value: t))
-        }
-        if var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            comps.queryItems = queryItems.isEmpty ? nil : queryItems
-            url = comps.url ?? url
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("NasTune/3.1 (iOS)", forHTTPHeaderField: "User-Agent")
-        if let t = token, t != "session" {
-            request.setValue(t, forHTTPHeaderField: "Authorization")
-            request.setValue(t, forHTTPHeaderField: "X-Auth-Token")
-        }
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-            throw NASError.http(http.statusCode)
-        }
         do {
-            return try Self.parseEnvelope(data)
+            return try await getOnce(path, query: query)
         } catch NASError.sessionExpired {
             guard retryOnExpired else { throw NASError.sessionExpired }
             token = nil
-            return try await get(path, query: query, retryOnExpired: false)
+            try await ensureLogin()
+            return try await getOnce(path, query: query)
         }
+    }
+
+    private func getOnce(_ path: String, query: [String: String]) async throws -> [String: Any] {
+        let items = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        let url = try apiURL(path, queryItems: items)
+        let request = try makeRequest(url: url, method: "GET", queryItems: items,
+                                      body: nil, includeCookie: true)
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 401 || http.statusCode == 403 { throw NASError.sessionExpired }
+            if http.statusCode >= 400 { throw NASError.http(http.statusCode) }
+        }
+        return try Self.parseEnvelope(data)
     }
 
     private static func parseEnvelope(_ data: Data) throws -> [String: Any] {
@@ -130,8 +227,13 @@ final class FeiNiuClient {
             throw NASError.invalidResponse("飞牛返回非 JSON（请确认地址 / 端口为音乐网关 5666）")
         }
         let code = intValue(json["code"]) ?? 0
-        if code == 120001 { throw NASError.sessionExpired }
-        // 成功码不统一：0 / 200 / 缺失均视为成功；其余且无 data 则报错
+        // 99999 / 120001 / 401 / 403 都表示会话失效，只认一个会导致 token 过期后反复重试。
+        if code == 99999 || code == 120001 || code == 401 || code == 403 {
+            throw NASError.sessionExpired
+        }
+        if code == 120002 {
+            throw NASError.operationFailed("飞牛：账号已被停用（120002）")
+        }
         if code != 0 && code != 200 && json["data"] == nil {
             let message = stringValue(json["msg"]) ?? stringValue(json["message"]) ?? "错误码 \(code)"
             throw NASError.operationFailed("飞牛：\(message)（code \(code)）")
@@ -145,12 +247,13 @@ final class FeiNiuClient {
         var items: [NASItem] = []
         var seen = Set<String>()
         let pageSize = 500
-        for page in 0..<40 {
+        for page in 1...40 {
+            // 飞牛分页参数是 page / size（不是 pageSize / limit / offset），
+            // sort 用 createdAt,asc 保证翻页顺序稳定。
             let envelope = try await get("/track/list", query: [
-                "page": "\(page + 1)",
-                "pageSize": "\(pageSize)",
-                "limit": "\(pageSize)",
-                "offset": "\(page * pageSize)"
+                "page": "\(page)",
+                "size": "\(pageSize)",
+                "sort": "createdAt,asc"
             ])
             let tracks = Self.extractList(envelope)
             for track in tracks {
@@ -178,22 +281,25 @@ final class FeiNiuClient {
             throw NASError.invalidResponse("非飞牛曲目")
         }
         try await ensureLogin()
-        var query: [String: String] = ["guid": guid, "id": guid]
-        if let t = token, t != "session" { query["token"] = t }
-        let url = try apiURL("/track/stream", query: query)
-        var headers: [String: String] = ["User-Agent": "NasTune/3.1 (iOS)"]
-        if let t = token, t != "session" {
-            headers["Authorization"] = t
-            headers["X-Auth-Token"] = t
-        }
-        return NASPlayback(url: url, headers: headers,
+        // 播放直链同样需要 Cookie + authx；AVURLAsset 无法动态注入，
+        // 故在此预计算并作为 headers 透传（见 NASPlayback.headers / PlayerManager）。
+        let items = [URLQueryItem(name: "guid", value: guid)]
+        let url = try apiURL("/track/stream", queryItems: items)
+        let request = try makeRequest(url: url, method: "GET", queryItems: items,
+                                      body: nil, includeCookie: true)
+        return NASPlayback(url: url, headers: request.allHTTPHeaderFields ?? [:],
                            channel: .feiniu, sessionScoped: true)
     }
 
     func coverURL(for item: NASItem) -> URL? {
         guard let cover = item.coverID else { return nil }
         guard case .feiniu = item.kind else { return nil }
-        return try? apiURL("/static/cover", query: ["coverId": cover, "id": cover])
+        // 注：封面接口也需 Cookie / authx，App 侧通用图片加载链路不携带自定义头，
+        // 因此这里返回 URL 供尽力加载；封面失败不影响播放。
+        return try? apiURL("/static/cover", queryItems: [
+            URLQueryItem(name: "coverId", value: cover),
+            URLQueryItem(name: "size", value: "640")
+        ])
     }
 
     // MARK: - 解析工具（防御式多字段名）
@@ -241,7 +347,6 @@ final class FeiNiuClient {
             let number: Double? = (value as? NSNumber)?.doubleValue
                 ?? (value as? String).flatMap(Double.init)
             if let n = number, n > 0 {
-                // 大于 10000 视为毫秒
                 return n > 10_000 ? n / 1000.0 : n
             }
         }

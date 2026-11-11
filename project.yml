@@ -1,4 +1,4 @@
-name: NasTune
+name: MTune
 
 options:
   deploymentTarget:
@@ -9,7 +9,7 @@ settings:
     SWIFT_VERSION: "5.0"
 
 targets:
-  NasTune:
+  MTune:
     type: application
     platform: iOS
     sources:
@@ -23,22 +23,22 @@ targets:
       - Beans/Resources/CeruBilibili-NOTICE.md
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.nastune.ios.sideload
-        PRODUCT_NAME: NasTune
-        MARKETING_VERSION: "3.2.0"
-        CURRENT_PROJECT_VERSION: "4"
+        PRODUCT_BUNDLE_IDENTIFIER: cn.mtune.ios.sideload
+        PRODUCT_NAME: MTune
+        MARKETING_VERSION: "3.3.0"
+        CURRENT_PROJECT_VERSION: "5"
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"
         TARGETED_DEVICE_FAMILY: "1,2"
-        SWIFT_OBJC_BRIDGING_HEADER: Beans/NasTune-Bridging-Header.h
+        SWIFT_OBJC_BRIDGING_HEADER: Beans/MTune-Bridging-Header.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGN_ENTITLEMENTS: Beans/NasTune.entitlements
+        CODE_SIGN_ENTITLEMENTS: Beans/MTune.entitlements
     info:
       path: Beans/Info.plist
       properties:
-        CFBundleDisplayName: NasTune
-        CFBundleName: NasTune
+        CFBundleDisplayName: MTune
+        CFBundleName: MTune
         LSRequiresIPhoneOS: true
-        NSLocalNetworkUsageDescription: NasTune 需要访问局域网以连接您的 NAS（群晖 / 飞牛 / OpenSubsonic 服务）并播放其中的音乐。
+        NSLocalNetworkUsageDescription: MTune 需要访问局域网以连接您的 NAS（群晖 / 飞牛 / OpenSubsonic 服务）并播放其中的音乐。
         NSBonjourServices:
           - _http._tcp
           - _afpovertcp._tcp
@@ -69,26 +69,26 @@ targets:
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-  NasTuneTests:
+  MTuneTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - BeansTests
     dependencies:
-      - target: NasTune
+      - target: MTune
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.nastune.ios.sideload.tests
+        PRODUCT_BUNDLE_IDENTIFIER: cn.mtune.ios.sideload.tests
 
 schemes:
-  NasTune:
+  MTune:
     build:
       targets:
-        NasTune: all
+        MTune: all
     run:
       config: Debug
     archive:
       config: Release
     test:
       targets:
-        - NasTuneTests
+        - MTuneTests

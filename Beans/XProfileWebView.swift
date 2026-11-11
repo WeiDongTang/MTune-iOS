@@ -140,7 +140,7 @@ struct XProfileWebView: UIViewRepresentable {
                   let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
                 return nil
             }
-            return base.appendingPathComponent("NasTuneXProfile", isDirectory: true).appendingPathComponent(fileName)
+            return base.appendingPathComponent("MTuneXProfile", isDirectory: true).appendingPathComponent(fileName)
         }
 
         private func resolve(_ requestID: String, value: Any, in webView: WKWebView) {

@@ -73,8 +73,9 @@ struct SongDownloadProgress: Equatable {
 
 // MARK: - 歌曲下载
 
-/// 下载歌曲到 App 的持久下载目录（Documents/NasTuneDownloads）。
-/// 完成后同时弹原生分享，并登记到「我的 → 下载管理」，用户可随时再次分享或删除。
+/// 下载歌曲到 App 的持久下载目录（Documents/MTuneDownloads）。
+/// 完成后只登记到「我的 → 下载管理」，绝不自动弹系统分享、绝不删除文件；
+/// 用户可在下载管理里统一查看 / 分享 / 删除。
 @MainActor
 final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
@@ -169,7 +170,7 @@ final class DownloadManager: ObservableObject {
                 continue
             }
 
-            // 3) 保存到下载管理目录（分享面板仍自带「存储到文件 / 转发」选项）
+            // 3) 保存到下载管理目录（文件由下载管理持有，任何分享面板都不再负责清理）
             let dir = destinationDirectory ?? DownloadLibraryStore.shared.downloadsDirectory
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let safeName = "\(song.name) - \(song.artists)"
@@ -480,7 +481,7 @@ private final class SongFileDownloadTransfer: NSObject, URLSessionDownloadDelega
             return
         }
         let stagedURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("NasTuneSongDownload-\(UUID().uuidString).tmp")
+            .appendingPathComponent("MTuneSongDownload-\(UUID().uuidString).tmp")
         do {
             try FileManager.default.moveItem(at: location, to: stagedURL)
             publishProgress(1)
@@ -567,7 +568,7 @@ final class BatchDownloadManager: ObservableObject {
         isDownloading = true
 
         let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("NasTuneDownloads", isDirectory: true)
+            .appendingPathComponent("MTuneDownloads", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {

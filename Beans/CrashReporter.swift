@@ -96,7 +96,7 @@ final class CrashReporter {
     /// 崩溃 / 异常内容写入崩溃日志文件（尽量简单，避免依赖过多）
     static func writeCrash(_ text: String) {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("NasTuneLogs", isDirectory: true)
+            .appendingPathComponent("MTuneLogs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let formatter = DateFormatter()
@@ -109,7 +109,7 @@ final class CrashReporter {
         let device = UIDevice.current.model
         let os = UIDevice.current.systemName + " " + UIDevice.current.systemVersion
         let content = """
-        NasTune 崩溃日志
+        MTune 崩溃日志
         时间：\(stamp)
         版本：\(version) (build \(build))
         设备：\(device)
@@ -126,7 +126,7 @@ final class CrashReporter {
     /// 保存系统在下次启动交付的诊断数据，供定位未捕获的原生崩溃使用。
     static func writeMetricDiagnostic(_ data: Data) {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("NasTuneLogs", isDirectory: true)
+            .appendingPathComponent("MTuneLogs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let formatter = DateFormatter()
@@ -146,7 +146,7 @@ final class CrashReporter {
               let root = object as? [String: Any] else { return nil }
 
         var lines = [
-            "NasTune 系统诊断摘要",
+            "MTune 系统诊断摘要",
             "时间：\(contextTimestamp.string(from: Date()))"
         ]
         appendDiagnosticFields(from: root, to: &lines)

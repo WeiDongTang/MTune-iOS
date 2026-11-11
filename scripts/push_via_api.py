@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""NasTune · 纯 GitHub REST API 推送（不依赖 git / github.com 传输层）
+"""MTune · 纯 GitHub REST API 推送（不依赖 git / github.com 传输层）
 
 场景：某些沙箱里 github.com 被阻断但 api.github.com 可达，此时 `git push` 无法使用。
 本脚本用 Git Data API（blobs -> trees -> commits -> refs）直接构造一次提交，
@@ -8,7 +8,7 @@
 
 用法：
   GITHUB_TOKEN=<有 Contents 写权限的 PAT> python3 scripts/push_via_api.py
-  NASTUNE_REPO=owner/repo python3 scripts/push_via_api.py
+  MTUNE_REPO=owner/repo python3 scripts/push_via_api.py
 
 权限：classic PAT 需 repo + workflow；fine-grained PAT 需目标仓库
       Contents(read/write) + Actions(read/write)。只读集成 token 会返回
@@ -42,11 +42,11 @@ def session():
     return _SESSION
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = os.environ.get('NASTUNE_REPO', 'WeiDongTang/NasTune-iOS')
-BRANCH = os.environ.get('NASTUNE_BRANCH', 'main')
+REPO = os.environ.get('MTUNE_REPO', 'WeiDongTang/MTune-iOS')
+BRANCH = os.environ.get('MTUNE_BRANCH', 'main')
 MESSAGE = os.environ.get(
-    'NASTUNE_COMMIT_MESSAGE',
-    'feat: NasTune iOS 工程 + 未签名 IPA 构建工作流',
+    'MTUNE_COMMIT_MESSAGE',
+    'feat: MTune v3.3.0 · 改名/下载修复/自建后端 Server/Releases 直发 IPA',
 )
 TOKEN = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN') or ''
 API = 'https://api.github.com'
@@ -69,10 +69,15 @@ HEADERS = {
     'X-GitHub-Api-Version': '2022-11-28',
 }
 
-EXCLUDE_DIRS = {'.git', 'build', 'DerivedData', 'NasTune.xcodeproj',
-                '__pycache__', '.idea', '.vscode', 'xcuserdata'}
+EXCLUDE_DIRS = {'.git', 'build', 'DerivedData', 'MTune.xcodeproj',
+                '__pycache__', '.idea', '.vscode', 'xcuserdata',
+                # Server 运行时数据与依赖：绝不入库
+                'data', 'node_modules', 'venv', '.venv', 'dist', '.pytest_cache'}
 EXCLUDE_FILES = {'.DS_Store'}
-EXCLUDE_EXT = {'.ipa', '.xcarchive', '.pyc', '.p12', '.pem', '.mobileprovision'}
+EXCLUDE_EXT = {'.ipa', '.xcarchive', '.pyc', '.p12', '.pem', '.mobileprovision',
+               '.db', '.sqlite', '.sqlite3', '.log'}
+# 以点开头的文件默认跳过，但这些示例/配置文件需要随仓库分发
+DOTFILE_ALLOWLIST = {'.gitignore', '.env.example', '.dockerignore', '.editorconfig'}
 
 
 def api(method, path, payload=None):
@@ -122,7 +127,11 @@ def collect_files():
         for name in files:
             if name in EXCLUDE_FILES:
                 continue
-            if name.startswith('.') and name != '.gitignore':
+            if name.startswith('.') and name not in DOTFILE_ALLOWLIST:
+                continue
+            # 真实密钥文件绝不入库（.env / *.key / 含 credentials 的文件）
+            lowered = name.lower()
+            if lowered == '.env' or 'credential' in lowered or lowered.endswith('.key'):
                 continue
             if os.path.splitext(name)[1].lower() in EXCLUDE_EXT:
                 continue
@@ -150,13 +159,13 @@ def main():
         name = REPO.split('/')[-1]
         cr = api('POST', '/user/repos', {
             'name': name,
-            'description': 'NasTune · 群晖 NAS + 第三方音源双源音乐播放器 (iOS/iPadOS, unsigned CI build)',
+            'description': 'MTune · 自托管多源 iOS 音乐播放器（群晖/飞牛 NAS + 媒体服务器 + 第三方音源 + 自建后端，未签名 IPA 直发 Releases）',
             'private': False, 'auto_init': False,
         })
         if cr.status_code not in (200, 201):
             print('提示：fine-grained PAT 没有账户级建仓权限，无法自动创建仓库。')
             print('      请二选一：① 改用 classic PAT（勾选 repo + workflow）；')
-            print('      ② 在 GitHub 网页手动建一个空仓库，然后设置 NASTUNE_REPO=owner/repo 重跑。')
+            print('      ② 在 GitHub 网页手动建一个空仓库，然后设置 MTUNE_REPO=owner/repo 重跑。')
             die(cr, '创建仓库')
     elif repo.status_code != 200:
         die(repo, '查询仓库')
@@ -172,7 +181,7 @@ def main():
         print('空仓库（409），用 Contents API 初始化 git 对象库...')
         seed = api('PUT', f'/repos/{REPO}/contents/README.md', {
             'message': 'chore: initialize repository',
-            'content': base64.b64encode(b'# NasTune\n').decode('ascii'),
+            'content': base64.b64encode(b'# MTune\n').decode('ascii'),
         })
         if seed.status_code not in (200, 201):
             die(seed, '初始化空仓库')
@@ -207,7 +216,7 @@ def main():
         die(tree, '创建 tree')
 
     now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
-    ident = {'name': 'NasTune CI Bot', 'email': 'bot@nastune.local', 'date': now}
+    ident = {'name': 'MTune CI Bot', 'email': 'bot@mtune.local', 'date': now}
     commit_payload = {
         'message': MESSAGE,
         'tree': tree.json()['sha'],

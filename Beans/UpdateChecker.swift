@@ -1,7 +1,7 @@
 import Foundation
 
 struct UpdateChecker {
-    static let repoPath = "WeiDongTang/NasTune-iOS"
+    static let repoPath = "WeiDongTang/MTune-iOS"
     static let releasePageURL = URL(string: "https://github.com/\(repoPath)/releases/latest")!
     private static let minimumHistoryVersion = "1.6.5"
     private static let suppressedVersionKey = "beans.updateCheck.suppressedVersion"
@@ -59,7 +59,7 @@ struct UpdateChecker {
         let assetURL = payload.ipaURL.flatMap(URL.init(string:))
         return ReleaseInfo(
             version: payload.version,
-            name: payload.title.isEmpty ? "NasTune \(payload.version)" : payload.title,
+            name: payload.title.isEmpty ? "MTune \(payload.version)" : payload.title,
             body: payload.notes.joined(separator: "\n"),
             htmlURL: assetURL ?? releasePageURL,
             assetURL: assetURL,

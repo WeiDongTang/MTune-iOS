@@ -19,7 +19,7 @@ struct OnboardingView: View {
     private var isEnglish: Bool { languageRaw == AppLanguage.english.rawValue }
     private var nextText: String { isEnglish ? "Next" : "下一步" }
     private var skipText: String { isEnglish ? "Skip Intro" : "跳过介绍" }
-    private var enterText: String { isEnglish ? "Enter NasTune" : "进入软件" }
+    private var enterText: String { isEnglish ? "Enter MTune" : "进入软件" }
 
     var body: some View {
         ZStack {
@@ -183,7 +183,7 @@ struct OnboardingView: View {
                 .shadow(color: Color.beansHighlight.opacity(0.45), radius: 24, y: 12)
                 .padding(.bottom, 6)
 
-            Text(isEnglish ? "Welcome to NasTune" : "欢迎使用 NasTune")
+            Text(isEnglish ? "Welcome to MTune" : "欢迎使用 MTune")
                 .font(BeansFont.appFont(30, .bold))
                 .foregroundStyle(Color.beansLabel)
 
@@ -365,7 +365,7 @@ struct OnboardingView: View {
                 .foregroundStyle(Color.beansLabel)
 
             VStack(alignment: .leading, spacing: 10) {
-                Text(isEnglish ? "· NasTune is for personal learning and research only. Commercial and illegal use is prohibited." : "· 本应用仅供个人学习研究，禁止用于商业及非法用途；音乐版权归各平台所有。")
+                Text(isEnglish ? "· MTune is for personal learning and research only. Commercial and illegal use is prohibited." : "· 本应用仅供个人学习研究，禁止用于商业及非法用途；音乐版权归各平台所有。")
                 Text(isEnglish ? "· Music APIs come from open-source GitHub projects. This app does not store audio. Please support official music services." : "· 音乐 API 来自于 GitHub 开源项目（非官方版 API），本软件不提供任何音频存储服务，如需下载音频，请支持正版！")
                 Text(isEnglish ? "· Music copyrights belong to their respective platforms." : "· 音乐版权归各音乐平台所有，请支持正版。")
             }

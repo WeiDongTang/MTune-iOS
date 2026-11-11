@@ -1100,7 +1100,7 @@ final class BeansCoverImageStore {
     private static let diskQueue = DispatchQueue(label: "com.beans.music.cover-image-cache", qos: .utility)
     private static let diskCacheDirectory: URL = {
         let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let directory = root.appendingPathComponent("NasTuneCoverImageFiles", isDirectory: true)
+        let directory = root.appendingPathComponent("MTuneCoverImageFiles", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }()
@@ -1110,7 +1110,7 @@ final class BeansCoverImageStore {
         configuration.urlCache = URLCache(
             memoryCapacity: 50 * 1024 * 1024,
             diskCapacity: 200 * 1024 * 1024,
-            diskPath: "NasTuneCoverImageCache"
+            diskPath: "MTuneCoverImageCache"
         )
         return URLSession(configuration: configuration)
     }()

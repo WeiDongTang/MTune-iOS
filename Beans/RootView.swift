@@ -1774,7 +1774,7 @@ private struct UpdatePromptOverlay: View {
                         Text("发现新版本")
                             .font(BeansFont.appFont(20, .bold))
                             .foregroundStyle(Color.beansLabel)
-                        Text("NasTune \(info.version)")
+                        Text("MTune \(info.version)")
                             .font(BeansFont.appFont(13, .semibold))
                             .foregroundStyle(Color.beansAmber)
                     }
@@ -1983,7 +1983,7 @@ private struct RemoteAnnouncementOverlay: View {
                 HStack(spacing: 10) {
                     Image(systemName: "megaphone.fill")
                         .foregroundStyle(Color.beansAmber)
-                    Text("NasTune 公告")
+                    Text("MTune 公告")
                         .font(BeansFont.appFont(19, .bold))
                         .foregroundStyle(Color.beansLabel)
                     Spacer()

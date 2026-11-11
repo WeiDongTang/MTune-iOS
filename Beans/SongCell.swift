@@ -28,7 +28,6 @@ struct SongCell: View {
     var onTap: (() -> Void)?
 
     @State private var showAddToPlaylist = false
-    @State private var shareFile: ShareFileItem?
     @State private var appeared = false
 
     private var isCurrent: Bool {
@@ -152,9 +151,6 @@ struct SongCell: View {
             AddToLocalPlaylistSheet(song: song)
                 .environmentObject(theme)
         }
-        .sheet(item: $shareFile) { item in
-            ShareSheet(items: [item.url])
-        }
     }
 
     @MainActor
@@ -170,10 +166,13 @@ struct SongCell: View {
         let result = await DownloadManager.shared.download(song: song, quality: quality)
         switch result {
         case .success(let downloaded):
+            // 下载完成后不弹系统分享：文件已登记到「我的 → 下载管理」，
+            // 用户可在那里统一查看、分享（原生分享面板）或删除。
             if downloaded.downgraded {
                 ToastCenter.shared.show("目标音质不可用，已降级为 \(downloaded.actualQuality.displayName)", duration: 3)
+            } else {
+                ToastCenter.shared.show("已保存到下载管理，可在「我的 → 下载管理」分享或删除", duration: 3)
             }
-            shareFile = ShareFileItem(url: downloaded.url)
         case .failure(let error):
             ToastCenter.shared.show("下载失败：\(error.localizedDescription)", duration: 3)
         }

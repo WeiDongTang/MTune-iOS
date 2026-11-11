@@ -19,7 +19,7 @@ final class SyncedPlaylistCache {
     private let playlistsKey = "beans.syncedPlaylistCache.playlists.v1"
     private let songsKey = "beans.syncedPlaylistCache.songs.v1"
     private let lock = NSLock()
-    private let persistenceQueue = DispatchQueue(label: "NasTune.SyncedPlaylistCache.persistence", qos: .utility)
+    private let persistenceQueue = DispatchQueue(label: "MTune.SyncedPlaylistCache.persistence", qos: .utility)
     private var playlistEntries: [String: PlaylistEntry]
     private var songEntries: [String: SongEntry]
 

@@ -836,7 +836,7 @@ final class ThemeStore: ObservableObject {
 
     private static func wallpaperDirectory() -> URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("NasTuneWallpapers", isDirectory: true)
+            .appendingPathComponent("MTuneWallpapers", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

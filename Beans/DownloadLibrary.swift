@@ -26,7 +26,7 @@ struct DownloadedTrack: Identifiable, Hashable, Codable {
     /// 与 DownloadManager / BatchDownloadManager 使用的目录保持完全一致。
     static var downloadsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("NasTuneDownloads", isDirectory: true)
+            .appendingPathComponent("MTuneDownloads", isDirectory: true)
     }
 
     var formattedSize: String {

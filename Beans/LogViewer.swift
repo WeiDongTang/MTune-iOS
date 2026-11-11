@@ -134,7 +134,7 @@ private enum BeansLogLocalizer {
     }
 
     private static let replacements: [(String, String)] = [
-        ("NasTune 启动", "NasTune started"),
+        ("MTune 启动", "MTune started"),
         ("版本", "version"),
         ("搜索完成", "Search completed"),
         ("搜索失败", "Search failed"),

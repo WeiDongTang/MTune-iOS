@@ -37,9 +37,7 @@ struct PlayerView: View {
     @State private var showCustomCoverPicker = false
     @State private var showSoftwareVolume = false
     @AppStorage(BeansBackendSettings.downloadUnlockKey) private var downloadFeatureUnlocked = false
-    /// 下载完成后直接弹原生分享（用户自行选择保存或转发）
-    @State private var shareFile: ShareFileItem?
-    @State private var sharedFileURL: URL?
+    /// 下载统一保存到「我的 → 下载管理」，播放页不再自动弹分享、不再持有临时文件引用。
     @State private var showAddToLocalPlaylist = false
     @State private var showPlayerSettings = false
     @State private var playbackRenderingSuppressed = false
@@ -1023,9 +1021,6 @@ struct PlayerView: View {
         .sheet(isPresented: $showSoftwareVolume) {
             BeansSoftwareVolumeSheetHost()
                 .environmentObject(player)
-        }
-        .sheet(item: $shareFile, onDismiss: cleanupSharedFile) { item in
-            ShareSheet(items: [item.url])
         }
         .sheet(isPresented: $showAddToLocalPlaylist) {
             if let song {
@@ -5104,30 +5099,22 @@ struct PlayerView: View {
         let result = await DownloadManager.shared.download(song: song, quality: quality)
         switch result {
         case .success(let downloadResult):
+            // 下载文件已写入下载管理目录并登记，绝不弹分享、绝不删除：
+            // 之前 onDismiss 的 cleanupSharedFile 会把刚下载的文件删掉，
+            // 正是「下载管理里找不到歌曲」的根因。
             if downloadResult.downgraded {
                 ToastCenter.shared.show("目标音质不可用，已降级为 \(downloadResult.actualQuality.displayName)", duration: 3)
             } else {
-                ToastCenter.shared.show("下载完成：\(downloadResult.actualQuality.displayName)", duration: 2)
+                ToastCenter.shared.show("已保存到下载管理，可在「我的 → 下载管理」分享或删除", duration: 3)
             }
             BeansLogger.shared.log(
-                "下载完成，弹出分享：\(song.name)（请求=\(downloadResult.requestedQuality.rawValue) 实际=\(downloadResult.actualQuality.rawValue)\(downloadResult.downgraded ? "，已自动降级" : "")）",
+                "下载完成并登记到下载管理：\(song.name)（请求=\(downloadResult.requestedQuality.rawValue) 实际=\(downloadResult.actualQuality.rawValue)\(downloadResult.downgraded ? "，已自动降级" : "")）",
                 level: .info
             )
-            sharedFileURL = downloadResult.url
-            shareFile = ShareFileItem(url: downloadResult.url)
         case .failure(let error):
             BeansLogger.shared.log("下载失败：\(song.name) - \(error.localizedDescription)", level: .error)
             ToastCenter.shared.show("下载失败：\(error.localizedDescription)", duration: 3)
         }
-    }
-
-    /// 分享面板关闭后清理临时下载文件（不占用户存储）
-    private func cleanupSharedFile() {
-        if let url = sharedFileURL {
-            try? FileManager.default.removeItem(at: url)
-        }
-        sharedFileURL = nil
-        shareFile = nil
     }
 
     // MARK: - 动作

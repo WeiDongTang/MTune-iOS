@@ -220,7 +220,7 @@ struct ProfileView: View {
 
     private var appVersionText: String {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2"
-        return "NasTune · \(ver)"
+        return "MTune · \(ver)"
     }
 
     /// 登录状态的合并提示（展示各平台真实昵称）
@@ -1143,7 +1143,7 @@ private extension ProfileView {
                             }
                         }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isDeveloper ? "NasTune Creator" : "用户 ID")
+                        Text(isDeveloper ? "MTune Creator" : "用户 ID")
                             .font(BeansFont.appFont(14, .semibold))
                             .foregroundStyle(Color.beansLabel)
                         Text(isDeveloper ? "专属开发者铭牌" : "绑定当前设备，永久保留")
@@ -2032,7 +2032,7 @@ struct SettingsView: View {
             isPresented: $showExportBackup,
             document: backupDoc,
             contentType: .json,
-            defaultFilename: "NasTune设置备份-\(Self.backupDateString())"
+            defaultFilename: "MTune设置备份-\(Self.backupDateString())"
         ) { result in
             switch result {
             case .success:
@@ -3135,7 +3135,7 @@ struct SettingsView: View {
                         Text("液态容器颜色")
                             .font(BeansFont.appFont(15))
                             .foregroundStyle(Color.beansLabel)
-                        Text("只影响 NasTune 自定义液态容器，系统原生玻璃不变")
+                        Text("只影响 MTune 自定义液态容器，系统原生玻璃不变")
                             .font(BeansFont.appFont(11))
                             .foregroundStyle(Color.beansComment)
                     }
@@ -4070,7 +4070,7 @@ struct SettingsView: View {
         }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         payload["beans.backup.meta"] = [
-            "app": "NasTune",
+            "app": "MTune",
             "created": ISO8601DateFormatter().string(from: Date()),
             "version": version,
             "includedAccounts": includeAccounts,
@@ -4313,14 +4313,6 @@ struct SettingsView: View {
                 ) {
                     showFeedback = true
                 }
-                // 如实标注反馈去向：历史实现会提交到原作者后端，现已断网停用；
-                // 需按 docs/BACKEND_DEVELOPMENT_GUIDE.md 自建后端后才会真正上传。
-                Text(beansLocalized("反馈需连接自建后端；当前未连接任何服务器", "Feedback needs a self-hosted backend; no server connected."))
-                    .font(BeansFont.appFont(11))
-                    .foregroundStyle(Color.beansComment.opacity(0.85))
-                    .padding(.horizontal, 4)
-                    .padding(.bottom, 10)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             catalogDivider
             VStack(alignment: .leading, spacing: 8) {
@@ -4417,7 +4409,7 @@ struct SettingsView: View {
     private var runtimeVersionText: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "NasTune \(version) (Build \(build))"
+        return "MTune \(version) (Build \(build))"
     }
 
     private var runtimeScreenDimensions: String {

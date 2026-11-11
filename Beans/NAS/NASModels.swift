@@ -47,7 +47,7 @@ enum NASProvider: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    static let storageKey = "nastune.nas.provider"
+    static let storageKey = "mtune.nas.provider"
 }
 
 // MARK: - 群晖连接通道（群晖服务类型内部使用）
@@ -84,7 +84,7 @@ enum NASChannel: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    static let storageKey = "nastune.nas.channel"
+    static let storageKey = "mtune.nas.channel"
     static var current: NASChannel {
         NASChannel(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .auto
     }
@@ -152,7 +152,7 @@ struct NASConnection: Codable, Equatable {
     var subsonicBasePath: String = "/rest"
     var subsonicPlaintextPassword: Bool = false
 
-    static let storageKey = "nastune.nas.connection.v1"
+    static let storageKey = "mtune.nas.connection.v1"
 
     enum CodingKeys: String, CodingKey {
         case host, account, webDAVPort, musicRoot, useHTTPSForWebDAV, channel

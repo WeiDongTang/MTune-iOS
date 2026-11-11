@@ -1,0 +1,19 @@
+services:
+  mtune:
+    build: .
+    container_name: mtune-server
+    ports:
+      - "8080:8080"
+    volumes:
+      # 数据库、反馈附件、运行时汽水配置全部落在这里
+      - ./data:/app/data
+    env_file: .env
+    environment:
+      - TZ=Asia/Shanghai
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/beans/health',timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3

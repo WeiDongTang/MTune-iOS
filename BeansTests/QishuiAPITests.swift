@@ -1,5 +1,5 @@
 import XCTest
-@testable import NasTune
+@testable import MTune
 
 final class QishuiAPITests: XCTestCase {
     func testCoverURLReadsNestedURLLists() {

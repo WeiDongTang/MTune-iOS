@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#070a18">
+<title>MTune 控制台</title>
+<link rel="stylesheet" href="/admin/style.css">
+</head>
+<body>
+<div class="bg-orbs" aria-hidden="true">
+  <span class="orb orb-a"></span><span class="orb orb-b"></span><span class="orb orb-c"></span>
+</div>
+
+<!-- 登录 -->
+<div id="login-overlay" class="overlay hidden">
+  <form id="login-form" class="login-card glass">
+    <div class="login-mark">M</div>
+    <h1>MTune 控制台</h1>
+    <p class="muted">请输入管理口令（ADMIN_TOKEN）以继续</p>
+    <input id="login-token" type="password" autocomplete="current-password" placeholder="管理口令">
+    <button type="submit" class="btn primary full">进入控制台</button>
+    <div id="login-error" class="error-text"></div>
+    <p class="hint">口令仅保存在本机浏览器，随每次请求通过 X-Admin-Token 发送。</p>
+  </form>
+</div>
+
+<!-- 主体 -->
+<div id="app" class="app-shell hidden">
+  <aside class="sidebar glass">
+    <div class="brand">
+      <div class="brand-logo">M</div>
+      <div class="brand-text">
+        <div class="brand-name">MTune 控制台</div>
+        <div class="brand-sub">SELF-HOSTED BACKEND</div>
+      </div>
+    </div>
+    <nav id="nav" class="nav">
+      <button data-page="overview" class="nav-item active"><i>◈</i><span>概览</span></button>
+      <button data-page="devices" class="nav-item"><i>▣</i><span>设备</span></button>
+      <button data-page="feedback" class="nav-item"><i>✉</i><span>反馈</span></button>
+      <button data-page="announcement" class="nav-item"><i>❝</i><span>公告</span></button>
+      <button data-page="download" class="nav-item"><i>⇩</i><span>下载授权</span></button>
+      <button data-page="exclusive" class="nav-item"><i>✦</i><span>专属 ID</span></button>
+      <button data-page="qishui" class="nav-item"><i>♫</i><span>汽水配置</span></button>
+      <button data-page="diagnostics" class="nav-item"><i>⌁</i><span>接口自检</span></button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="status-line"><span id="health-dot" class="dot"></span><span id="health-text">检测中…</span></div>
+      <div class="side-meta"><span id="side-version">v1.0.0</span><button id="logout-btn" class="link-btn">退出</button></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb"><span class="crumb-logo">/</span><span id="page-title">概览</span></div>
+      <div class="top-actions">
+        <span id="global-pill" class="pill">全局下载：—</span>
+        <span id="time-pill" class="pill ghost-pill">—</span>
+      </div>
+    </header>
+
+    <div class="content">
+
+      <!-- 概览 -->
+      <section id="page-overview" class="page active">
+        <div id="stats-grid" class="stats-grid"></div>
+        <div class="two-col">
+          <div class="card glass">
+            <h3>运行状态</h3>
+            <div id="overview-status" class="kv-list"></div>
+          </div>
+          <div class="card glass">
+            <h3>最近反馈</h3>
+            <div id="overview-feedback" class="mini-list"></div>
+          </div>
+        </div>
+        <div class="card glass">
+          <h3>快捷操作</h3>
+          <div class="quick-actions">
+            <button class="btn" data-goto="announcement">编辑公告</button>
+            <button class="btn" data-goto="download">下载授权</button>
+            <button class="btn" data-goto="qishui">汽水凭证</button>
+            <button class="btn" data-goto="diagnostics">接口自检</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 设备 -->
+      <section id="page-devices" class="page">
+        <div class="card glass">
+          <div class="card-head">
+            <h3>设备列表</h3>
+            <div class="row">
+              <input id="device-search" placeholder="搜索设备码 / 用户 ID / 机型">
+              <button id="device-refresh" class="btn">刷新</button>
+            </div>
+          </div>
+          <div class="table-wrap"><table id="devices-table"></table></div>
+        </div>
+      </section>
+
+      <!-- 反馈 -->
+      <section id="page-feedback" class="page">
+        <div class="card glass">
+          <div class="card-head"><h3>问题反馈</h3><button id="feedback-refresh" class="btn">刷新</button></div>
+          <div id="feedback-list" class="feedback-list"></div>
+        </div>
+      </section>
+
+      <!-- 公告 -->
+      <section id="page-announcement" class="page">
+        <div class="two-col">
+          <div class="card glass">
+            <h3>公告编辑</h3>
+            <label class="switch-row"><span>启用公告</span><input type="checkbox" id="ann-enabled" class="switch"></label>
+            <textarea id="ann-text" rows="9" maxlength="8000" placeholder="输入公告内容，支持多行文本（最多 8000 字）"></textarea>
+            <div class="row"><button id="ann-save" class="btn primary">保存公告</button><span id="ann-updated" class="muted"></span></div>
+          </div>
+          <div class="card glass">
+            <h3>实时预览</h3>
+            <div id="ann-preview" class="ann-preview"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 下载授权 -->
+      <section id="page-download" class="page">
+        <div class="card glass">
+          <h3>全局下载开关</h3>
+          <label class="switch-row"><span>允许所有设备下载（未单独授权时）</span><input type="checkbox" id="dl-global" class="switch"></label>
+          <p class="muted">关闭会向 App 下发 download_unlocked=false，影响播放页下载入口，请谨慎操作。</p>
+        </div>
+        <div class="card glass">
+          <h3>单设备授权</h3>
+          <div class="row wrap">
+            <input id="dl-user" placeholder="设备码 user_id">
+            <button id="dl-grant" class="btn primary">授权下载</button>
+            <button id="dl-revoke" class="btn danger">取消授权</button>
+          </div>
+          <div class="table-wrap"><table id="dl-table"></table></div>
+        </div>
+      </section>
+
+      <!-- 专属 ID -->
+      <section id="page-exclusive" class="page">
+        <div class="card glass">
+          <h3>授予 / 取消专属 ID</h3>
+          <div class="form-grid">
+            <label>设备码 user_id<input id="ex-user" placeholder="user_id"></label>
+            <label>专属展示 ID（≤24 字，留空不改）<input id="ex-public" placeholder="例如 5201314"></label>
+            <label>徽章样式<select id="ex-style"><option value="black_purple_gold">黑紫金</option><option value="classic_gold">经典金色</option></select></label>
+            <div class="form-actions"><button id="ex-grant" class="btn primary">授予</button><button id="ex-revoke" class="btn danger">取消</button></div>
+          </div>
+        </div>
+        <div class="card glass">
+          <h3>专属 ID 记录</h3>
+          <div class="table-wrap"><table id="ex-table"></table></div>
+        </div>
+      </section>
+
+      <!-- 汽水配置 -->
+      <section id="page-qishui" class="page">
+        <div class="card glass">
+          <h3>汽水音乐凭证</h3>
+          <p class="muted">抓包 PC 客户端获取 Cookie / X-Helios / X-Medusa，凭证会过期。内容只写入服务端 data/config.json，运行时覆盖环境变量且无需重启；App 永远不接触这些值。</p>
+          <div class="form-grid">
+            <label class="span-2">Cookie<textarea id="qs-cookie" rows="3" placeholder="完整 Cookie 字符串"></textarea></label>
+            <label>X-Helios<input id="qs-helios" placeholder="x-helios"></label>
+            <label>X-Medusa<input id="qs-medusa" placeholder="x-medusa"></label>
+            <label>Device ID<input id="qs-device" placeholder="留空自动生成 16 位"></label>
+            <label>Install ID (iid)<input id="qs-install" placeholder="留空自动生成 16 位"></label>
+          </div>
+          <div class="row"><button id="qs-save" class="btn primary">保存配置</button><button id="qs-test" class="btn">测试连通性</button></div>
+          <div id="qs-result" class="result-box"></div>
+        </div>
+      </section>
+
+      <!-- 接口自检 -->
+      <section id="page-diagnostics" class="page">
+        <div class="card glass">
+          <div class="card-head"><h3>接口健康检查</h3><button id="diag-refresh" class="btn">重新检测</button></div>
+          <div id="diag-endpoints" class="diag-list"></div>
+        </div>
+        <div class="card glass">
+          <h3>服务端诊断</h3>
+          <div id="diag-info" class="kv-list"></div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="/admin/app.js"></script>
+</body>
+</html>

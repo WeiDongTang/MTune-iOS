@@ -8,7 +8,7 @@ on:
 permissions:
   contents: write
 
-# 同一时刻只允许一个构建，避免并发 archive 互相覆盖 derivedData
+# 同一时刻只允许一个构建，避免并发 archive 互相覆盖 derivedData / Release 上传互相覆盖
 concurrency:
   group: unsigned-ipa
   cancel-in-progress: false
@@ -33,6 +33,15 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
 
+      - name: Read version
+        id: ver
+        run: |
+          V=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"(.*)".*/\1/')
+          B=$(grep -m1 'CURRENT_PROJECT_VERSION:' project.yml | sed -E 's/.*"(.*)".*/\1/')
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "build=$B" >> "$GITHUB_OUTPUT"
+          echo "版本：$V (build $B)"
+
       - name: Generate Xcode project
         run: xcodegen generate
 
@@ -40,8 +49,8 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild \
-            -project NasTune.xcodeproj \
-            -scheme NasTune \
+            -project MTune.xcodeproj \
+            -scheme MTune \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -52,8 +61,8 @@ jobs:
 
       - name: Verify deployment target and unsigned payload
         run: |
-          APP="build/Build/Products/Release-iphoneos/NasTune.app"
-          test -d "$APP" && test -f "$APP/Info.plist" && test -x "$APP/NasTune"
+          APP="build/Build/Products/Release-iphoneos/MTune.app"
+          test -d "$APP" && test -f "$APP/Info.plist" && test -x "$APP/MTune"
           echo "== Info.plist =="
           plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDisplayName|NSLocalNetworkUsageDescription"
           echo "== 签名检查（应为空）=="
@@ -65,21 +74,45 @@ jobs:
           [ "$MIN" = "16.0" ] || { echo "错误：部署目标不是 16.0"; exit 1; }
 
       - name: Package unsigned IPA
+        # IPA 本身就是 Apple 规定的 ZIP 容器（Payload/ 目录），这是 IPA 文件格式本身，
+        # 不是额外压缩。除此之外不再打任何 .zip 压缩包：产出的唯一交付物就是 .ipa。
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/NasTune.app Payload/
+          cp -R build/Build/Products/Release-iphoneos/MTune.app Payload/
           # 普通 zip，避免 macOS 资源派生数据破坏第三方签名器兼容性
-          zip -qry NasTune-unsigned.ipa Payload
-          unzip -t NasTune-unsigned.ipa
-          test -d Payload/NasTune.app
-          test -f Payload/NasTune.app/Info.plist
-          test -x Payload/NasTune.app/NasTune
+          zip -qry MTune-unsigned.ipa Payload
+          unzip -t MTune-unsigned.ipa
+          test -d Payload/MTune.app
+          test -f Payload/MTune.app/Info.plist
+          test -x Payload/MTune.app/MTune
+          ls -lh MTune-unsigned.ipa
+          shasum -a 256 MTune-unsigned.ipa
 
-      - name: Upload IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: NasTune-unsigned-ipa
-          path: NasTune-unsigned.ipa
+      - name: Publish IPA to GitHub Releases
+        # 直接以 .ipa 文件同步到发行版（不额外压缩、不再只放 artifact）。
+        # 固定 tag mtune-unsigned-latest，每次构建 --clobber 覆盖为最新 IPA。
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="mtune-unsigned-latest"
+          TITLE="MTune 未签名 IPA · v${{ steps.ver.outputs.version }} (build ${{ steps.ver.outputs.build }})"
+          NOTES="MTune iOS 未签名 IPA，最低系统 iOS 16，适配 iPhone / iPad，支持 CarPlay。
+
+          版本：v${{ steps.ver.outputs.version }} (build ${{ steps.ver.outputs.build }})
+          提交：${{ github.sha }}
+          构建号：${{ github.run_number }}
+          签名：未签名（CODE_SIGNING_ALLOWED=NO），请用 Sideloadly / AltStore / 爱思助手等工具自签后安装。
+
+          本文件为 .ipa 原格式，未额外压缩；直接用签名工具打开即可。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" MTune-unsigned.ipa --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" MTune-unsigned.ipa \
+              --title "$TITLE" --notes "$NOTES"
+          fi
+          echo "== Release =="
+          gh release view "$TAG" --json tagName,url,assets --jq '.tagName, .url, (.assets[] | "\(.name) \(.size) bytes")'
 
       - name: Upload build log
         if: always()

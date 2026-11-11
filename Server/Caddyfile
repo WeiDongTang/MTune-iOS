@@ -1,0 +1,16 @@
+# 可选示例：本服务只跑 HTTP :8080，SSL 在外部反代终止。
+# 如果你已经有 SSL 反代（Nginx / 网关 / 云负载均衡），请完全忽略本文件，
+# 只需把 https://mtune.naeeo.com/beans/* 与 /qishui/* 原样转发到本容器的 8080 端口。
+#
+# 关键：不要 rewrite 路径！App 依赖 /beans/...、/qishui/...、/admin 原样路径。
+# 下面仅演示「本机 80 端口反代到后端 8080」，不带域名，因此 Caddy 不会自动申请证书。
+
+:80 {
+    reverse_proxy 127.0.0.1:8080
+}
+
+# 若改由 Caddy 自己承担证书（域名需解析到本机），可改成：
+# mtune.naeeo.com {
+#     tls your-email@example.com
+#     reverse_proxy 127.0.0.1:8080
+# }

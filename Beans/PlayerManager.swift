@@ -163,7 +163,7 @@ final class PlayerManager: NSObject, ObservableObject {
     private var lastListeningPublishUptime = 0.0
     /// Encode and persist playback snapshots away from the main thread.
     private let playbackPersistenceQueue = DispatchQueue(
-        label: "NasTune.PlayerManager.playback-persistence",
+        label: "MTune.PlayerManager.playback-persistence",
         qos: .utility
     )
     private var lastNowPlayingArtworkKey: String?
@@ -981,7 +981,7 @@ final class PlayerManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - 群晖 NAS 播放（NasTune 扩展）
+    // MARK: - 群晖 NAS 播放（MTune 扩展）
     /// 会话型直链（_sid）每次切歌都重新换，避免过期 403；失败时明确给出中文原因，
     /// 不进入跨平台回退，因为 NAS 曲目没有「换平台」的语义。
     private func loadNASPlayback(song: Song, item: NASItem,

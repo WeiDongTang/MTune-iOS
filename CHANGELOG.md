@@ -1,10 +1,62 @@
-# NasTune 更新日志
+# MTune 更新日志
+
+## 3.3.0 (build 5)（2026-11-12）
+
+### 新增功能
+
+- **自建后端 `Server/`**：新增独立后端目录，Python FastAPI + uvicorn + httpx + sqlite3，
+  `docker compose up -d --build` 一键部署；自带现代化深色科技风的**管理后台 UI**（`/admin`，`ADMIN_TOKEN` 口令保护：
+  概览仪表盘 / 设备 / 反馈 / 公告 / 下载授权 / 专属 ID / 汽水配置 / 接口自检）。提供 `Dockerfile`、
+  `docker-compose.yml`、`.env.example`、`Caddyfile`、`README.md`。
+- **同域名两套接口**：`https://mtune.naeeo.com`（用户已配 SSL，SSL 在外部反代终止）下
+  `/beans/*`（设备注册 / 心跳 / 问题反馈 / 公告 / 下载授权 / 专属 ID / 开发者接口）与
+  `/qishui/*`（汽水音乐解析）共存。
+- **后端请求阀门打开**：`backendEnabled = true`，域名写死并集中在 `Beans/MTuneBackend.swift`；
+  服务端部署完成后 App 重启即自动连上、无需重新构建。
+- **汽水音乐代理接入自建后端**：默认地址改为 `https://mtune.naeeo.com/qishui`（`QishuiAPI.swift`，
+  仍可用 `UserDefaults["beans.qishui.apiBaseURL"]` 覆盖）；`/qishui/*` 参考开源实现，与 App 现有 9 个接口契约一致
+  （统一响应 `{code:0,message,data,trace_id}`），零 cookie 即可用，cookie / 凭证只在服务端配置、绝不进 App。
+- **NAS 真实协议校准**：参考开源项目（primuse）一手源码逐行核对群晖 DSM / Audio Station 与
+  飞牛原生音乐的接口，修复两类服务「连不上」的根因（详见下方「改进」）；现有三通道与
+  OpenSubsonic 通用协议能力保持不变，不破坏既有功能。
+
+### 改进
+
+- **App 全面统一命名为 `MTune`**（区分大小写）：工程 / target / scheme / 产物统一为 `MTune`
+  （`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`），Bundle ID 改为
+  `cn.mtune.ios.sideload`，下载目录改为 `Documents/MTuneDownloads`；GitHub 仓库重命名为
+  `WeiDongTang/MTune-iOS`，描述与 topics 同步更新，工程内代码 / 配置 / 文档 0 残留。
+- **版本号 3.3.0（build 5）**：最低系统 iOS 16.0 不变，XcodeGen + `macos-26` +
+  `CODE_SIGNING_ALLOWED=NO` 未签名构建不变。
+- **构建与发布**：GitHub Actions 构建未签名 IPA 后，**不再上传 IPA artifact、不再额外打 zip 压缩包**，
+  直接以 `.ipa` 文件发布到 GitHub Releases（固定 tag `mtune-unsigned-latest`，每次 `--clobber` 覆盖最新）；
+  仍保留 `xcodebuild.log` artifact，工作流 `permissions: contents: write`。
+- **群晖 402 权限根因修复**：登录会话名由自定义值改为 `AudioStation`（DSM 按会话名区分套件，
+  用错名字访问 `SYNO.AudioStation.*` 会被判 402「权限被拒绝」）；登录改 `auth.cgi` + POST 表单，
+  避免中文密码在 GET query 里被编码扭曲；`SYNO.API.Info` 改前缀探测（`SYNO.AudioStation.` /
+  `SYNO.FileStation.`）+ 版本协商 + 安全路径校验，列库补 `library=all` 覆盖共享与个人曲库。
+- **飞牛鉴权根因修复**：补齐 `deviceId`（持久化 32 位 UUID）、正确解析 `userToken`、
+  改用 `Cookie: music-token=` 传递会话、按飞牛 Web 端规则计算 `authx` MD5 签名头、
+  列库分页参数由 `pageSize/limit/offset` 改为真实的 `page/size`、补 99999/401/403 等会话失效码。
+  修复前缺 `authx` 签名与 Cookie 是「飞牛连不上」的直接原因。
+- **fail-open 设计**：后端未部署 / 不可达 / 返回错误或非法数据时，App 完全正常使用、不崩溃、不锁死功能；
+  自动流程（启动上报 `reportLaunch`、心跳、反馈历史）静默失败（仅 debug 日志、不弹提示）；
+  `applyServerState` 加门禁，只有后端明确返回 `ok == true` 的合法响应才写入本地状态，
+  异常数据绝不会把「下载权限」锁死或把设备误判为拉黑；播放 / 搜索 / 下载 / 本地音乐 / NAS 都不依赖后端；
+  用户主动操作（提交反馈、开发者工具）在后端离线时给「后端暂不在线」类中性提示。
+
+### 修复
+
+- **下载完成不再自动弹出系统分享面板**：文件保存到 `Documents/MTuneDownloads` 并登记到
+  「我的 → 下载管理」，用户在该页面统一查看 / 分享 / 删除 / 清空；修复了此前「下载完弹分享、
+  关闭分享后文件被删除导致下载管理里找不到」的根因。
+- 删除「我的 → 问题反馈」下方多余的一行注释小字。
 
 ## 3.2.0（2026-11-11）
 
 ### 新增功能
 
-- **下载管理**（「我的 → 下载管理」）：下载文件统一保存到 `Documents/NasTuneDownloads`，
+- **下载管理**（「我的 → 下载管理」）：下载文件统一保存到 `Documents/MTuneDownloads`，
   新增 `DownloadLibraryStore`（目录扫描 + JSON 索引合并，兼容批量下载遗留文件）与
   `DownloadLibraryView`（列表 / 文件大小 / 日期 / 音质、逐首分享与删除、一键清空、总占用统计）。
   单曲下载与批量下载现在都会自动登记，可再次分享或删除。
@@ -72,7 +124,7 @@
 
 ### 变更
 
-- 统一产物内部命名：工程名、target、scheme、`.app` 目录、`CFBundleName`、可执行文件全部为 `NasTune`（此前沿用开源工程的内部名）。
+- 统一产物内部命名：工程名、target、scheme、`.app` 目录、`CFBundleName`、可执行文件全部为 `MTune`（此前沿用开源工程的内部名）。
 - 同步更新 GitHub Actions 里的工程名、scheme、产物路径与可执行文件校验。
 - 清理用户可见文案、配置备份文件名、IPA 下载文件名，以及开启文件共享后可见的缓存目录名中残留的开源工程名。
 - 重写仓库技术文档，删除与「最低支持 iOS 16」矛盾的「要求 iOS 26+」等过期说明。

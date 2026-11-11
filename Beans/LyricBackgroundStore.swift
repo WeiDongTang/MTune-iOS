@@ -8,7 +8,7 @@ enum LyricBackgroundStore {
 
     private static var directory: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("NasTuneLyricBackground", isDirectory: true)
+            .appendingPathComponent("MTuneLyricBackground", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -110,15 +110,16 @@ final class DeviceReporter {
     private var reported = false
     private var heartbeatTask: Task<Void, Never>?
     private var heartbeatInFlight = false
-    // 原项目后端地址已移除：.invalid 为 RFC 2606 保留域名，永不解析，
-    // 即使误开 backendEnabled 也不会连接任何外部主机。
-    // 后续自建后端时，把这两个地址改成自己的服务并打开 backendEnabled 即可。
-    private let apiEndpoint = URL(string: "https://backend.invalid/beans")!
-    private let legacyHeartbeatEndpoint = URL(string: "https://backend.invalid/beans/heartbeat")!
+    // 自建后端统一域名（见 MTuneBackend.swift，已配置 SSL）。
+    // /beans/* 承载设备注册、心跳、反馈、公告、下载授权、专属 ID；
+    // 汽水音乐解析在 /qishui/*，共用同一域名与同一个后端进程。
+    private let apiEndpoint = URL(string: MTuneBackend.beansRoot)!
+    private let legacyHeartbeatEndpoint = URL(string: MTuneBackend.beansRoot + "/heartbeat")!
 
-    /// 原项目后端总开关：false 时本类不发起任何网络请求、不启动心跳，
-    /// 但保留全部方法签名供反馈/开发者工具等调用点编译通过。
-    private let backendEnabled = false
+    /// 后端请求阀门：保持开启，域名已写死在 App 中。服务端部署完成后 App 重启
+    /// 即自动注册并连上，无需重新构建。后端未部署 / 不可达 / 返回非法数据时，
+    /// 所有自动流程静默失败（仅 debug 日志），不影响播放/搜索/下载/浏览。
+    private let backendEnabled = true
 
     private init() {}
 
@@ -227,7 +228,7 @@ final class DeviceReporter {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 8
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(FeedbackListResponse.self, from: data)
@@ -245,8 +246,8 @@ final class DeviceReporter {
         request.httpMethod = "DELETE"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(DeviceIdentity.userID, forHTTPHeaderField: "X-NasTune-User-ID")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue(DeviceIdentity.userID, forHTTPHeaderField: "X-MTune-User-ID")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "user_id": DeviceIdentity.userID
         ])
@@ -266,12 +267,14 @@ final class DeviceReporter {
         return URL(string: rawValue, relativeTo: root)?.absoluteURL
     }
 
-    /// 所有网络出口的统一闸门：后端停用时直接抛错，绝不发出请求。
+    /// 所有网络出口的统一闸门。阀门常开；关闭时直接抛错、绝不发出请求。
+    /// 阀门开启后若后端离线，这里抛出的错误全部由各调用点处理：
+    /// 自动流程（启动上报/心跳/反馈历史）静默吞掉，用户主动操作给中性提示。
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
         guard backendEnabled else {
             throw BackendRequestError.server(beansLocalized(
-                "后端服务已停用，此功能暂不可用。",
-                "Backend service is disabled."
+                "后端服务暂不可用。",
+                "Backend service is unavailable."
             ))
         }
         return try await URLSession.shared.data(for: request)
@@ -303,7 +306,7 @@ final class DeviceReporter {
         request.httpMethod = "POST"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let (data, response) = try await performRequest(request)
         try validate(response)
@@ -315,7 +318,7 @@ final class DeviceReporter {
         fields: [String: String],
         attachmentURLs: [URL]
     ) async throws -> Data {
-        let boundary = "NasTuneFeedback-\(UUID().uuidString)"
+        let boundary = "MTuneFeedback-\(UUID().uuidString)"
         var body = Data()
 
         for (name, value) in fields {
@@ -347,7 +350,7 @@ final class DeviceReporter {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(String(body.count), forHTTPHeaderField: "Content-Length")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = body
         let (data, response) = try await performRequest(request)
         try validate(response, body: data)
@@ -387,7 +390,7 @@ final class DeviceReporter {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "developer_user_id": DeviceIdentity.userID,
             "developer_public_user_id": DeviceIdentity.publicID,
@@ -438,7 +441,7 @@ final class DeviceReporter {
         request.timeoutInterval = 8
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansGlobalDownloadResponse.self, from: data)
@@ -459,7 +462,7 @@ final class DeviceReporter {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "developer_user_id": DeviceIdentity.userID,
             "developer_public_user_id": DeviceIdentity.publicID,
@@ -493,7 +496,7 @@ final class DeviceReporter {
         request.timeoutInterval = 8
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansDeveloperAnnouncementResponse.self, from: data)
@@ -551,7 +554,7 @@ final class DeviceReporter {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "developer_user_id": DeviceIdentity.userID,
             "developer_public_user_id": DeviceIdentity.publicID,
@@ -663,7 +666,7 @@ final class DeviceReporter {
         request.timeoutInterval = 4
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansExclusiveAccessStatusResponse.self, from: data)
@@ -695,7 +698,7 @@ final class DeviceReporter {
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansDownloadAccessResponse.self, from: data)
@@ -726,7 +729,7 @@ final class DeviceReporter {
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansExclusiveAccessResponse.self, from: data)
@@ -789,6 +792,10 @@ final class DeviceReporter {
         allowPublicIDUpdate: Bool = false,
         expectedPublicIDRevision: Int? = nil
     ) {
+        // fail-open 核心防护：只有后端明确返回 ok == true 且为合法业务响应时，
+        // 才允许写入本地状态。后端未部署、网关错误页、半截 JSON、被劫持的响应
+        // 一律忽略，绝不因为异常数据把「下载权限」锁死或把设备误判为拉黑。
+        guard response.ok == true else { return }
         let currentPublicIDRevision = UserDefaults.standard.integer(forKey: BeansBackendSettings.publicIDRevisionKey)
         let responseIsCurrent = expectedPublicIDRevision == nil || expectedPublicIDRevision == currentPublicIDRevision
         if allowPublicIDUpdate, responseIsCurrent, let publicUserID = response.publicUserID {

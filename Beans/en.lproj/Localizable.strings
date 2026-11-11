@@ -5,8 +5,8 @@
 "；合计 \\(unique.count) 首" = "; total \\(unique.count) songs";
 "· “酷狗音乐”、酷狗图形标识及相关音乐内容的著作权、商标权或其他权利归酷狗音乐及其相关权利方所有。" = "· Kugou Music, its logo, and related music content belong to Kugou Music and its respective rights holders.";
 "· 音乐 API 来自于 GitHub 开源项目（非官方版 API），本软件不提供任何音频存储服务，如需下载音频，请支持正版！" = "· Music APIs come from open-source GitHub projects and are unofficial. This app does not store audio. Please support licensed music.";
-"· 音乐版权归各网站所有，本站不承担任何法律责任和连带责任。" = "· Music copyrights belong to their respective platforms. NasTune assumes no related legal liability.";
-"· NasTune 只用作个人学习研究，禁止用于商业及非法用途，音乐版权归各平台所有。" = "· NasTune is for personal learning and research only. Commercial or illegal use is prohibited.";
+"· 音乐版权归各网站所有，本站不承担任何法律责任和连带责任。" = "· Music copyrights belong to their respective platforms. MTune assumes no related legal liability.";
+"· MTune 只用作个人学习研究，禁止用于商业及非法用途，音乐版权归各平台所有。" = "· MTune is for personal learning and research only. Commercial or illegal use is prohibited.";
 "“酷狗音乐”及其名称、图形和商业标识归酷狗音乐及相关权利方所有。酷狗音乐享有对其平台授权音乐的版权，请勿随意下载、复制版权内容。具体内容请参考酷狗音乐用户协议。" = "Kugou Music, its name, graphics, and commercial marks belong to Kugou Music and its respective rights holders. Please follow the Kugou Music user agreement.";
 "“网易云”、“网易云音乐”等文字、图形和商业标识，其著作权或商标权归网易所有。网易云音乐享有对其平台授权音乐的版权，请勿随意下载、复制版权内容。具体内容请参考网易云音乐用户协议。" = "NetEase Cloud Music names, graphics, and commercial marks belong to NetEase. Please follow the NetEase Cloud Music user agreement.";
 "“QQ”、“QQ音乐”及企鹅形象等文字、图形和商业标识，其著作权或商标权归腾讯公司所有。QQ音乐享有对其平台授权音乐的版权，请勿随意下载、复制版权内容。具体内容请参考QQ音乐用户协议。" = "QQ, QQ Music, the penguin image, and related marks belong to Tencent. Please follow the QQ Music user agreement.";
@@ -81,7 +81,7 @@
 "本地歌单保存在设备上，覆盖安装不会丢失，不依赖平台账号" = "Local playlists are saved on this device and do not depend on platform accounts.";
 "本地歌单支持编辑和搜索，批量选择歌曲后可添加到其他本地歌单" = "Local playlists support editing, search, multi-select, and batch adding to other local playlists.";
 "本地音乐库" = "Local Music Library";
-"本软件完全免费，全部功能开源 · GitHub：WeiDongTang/NasTune-iOS" = "This app is free and open source · GitHub: WeiDongTang/NasTune-iOS";
+"本软件完全免费，全部功能开源 · GitHub：WeiDongTang/MTune-iOS" = "This app is free and open source · GitHub: WeiDongTang/MTune-iOS";
 "壁纸模糊" = "Wallpaper Blur";
 "编辑模式：顶部栏、封面、歌词和底部控件都可调" = "Edit mode: top bar, cover, lyrics, and bottom controls can all be adjusted.";
 "标题区高度" = "Title Area Height";
@@ -319,7 +319,7 @@
 "琥珀暖金" = "Warm Amber Gold";
 "华语" = "Chinese Music";
 "怀旧" = "Nostalgic";
-"欢迎使用 NasTune" = "Welcome to NasTune";
+"欢迎使用 MTune" = "Welcome to MTune";
 "恢复" = "Restore ";
 "恢复播放页控件颜色默认" = "Restore player control colors";
 "恢复当前" = "Restore Current";
@@ -372,7 +372,7 @@
 "进度条颜色" = "Progress Bar Color";
 "进度条样式" = "Progress Bar Style";
 "进入 Apple Music 悬浮调试" = "Open Apple Music Floating Adjuster";
-"进入软件" = "Enter NasTune";
+"进入软件" = "Enter MTune";
 "经典" = "Classic";
 "经典封面" = "Classic Cover";
 "经典圆形" = "Classic Circle";
@@ -915,12 +915,12 @@
 "备份音源密钥" = "Back Up Source Keys";
 "AVPlayer 准备播放：\\(currentSong?.name ?? " = "Log message";
 "AVPlayerItem 加载失败" = "AVPlayerItem failed to load";
-"NasTune · 仅供学习交流 · 音乐版权归各平台所有 · 酷狗音乐名称及图标归酷狗音乐 / 腾讯音乐娱乐相关权利方所有" = "NasTune - for learning and communication only. Music copyrights belong to their respective platforms.";
-"NasTune · 仅供学习交流，纯 AI 实现此应用" = "NasTune - for learning and communication only. Built with AI.";
-"NasTune 公告" = "NasTune Announcement";
-"NasTune 启动（版本 \\(Self.appVersion)）" = "NasTune started (version \\(Self.appVersion))";
-"NasTune 是一款聚合网易云音乐、QQ 音乐与酷狗音乐歌单同步能力的第三方音乐播放器客户端，仅供个人学习研究使用。" = "NasTune is a third-party music player for syncing NetEase Cloud Music, QQ Music, and Kugou playlists. For personal learning only.";
-"NasTune设置备份-\\(Self.backupDateString())" = "NasTune-\\(Self.backupDateString())";
+"MTune · 仅供学习交流 · 音乐版权归各平台所有 · 酷狗音乐名称及图标归酷狗音乐 / 腾讯音乐娱乐相关权利方所有" = "MTune - for learning and communication only. Music copyrights belong to their respective platforms.";
+"MTune · 仅供学习交流，纯 AI 实现此应用" = "MTune - for learning and communication only. Built with AI.";
+"MTune 公告" = "MTune Announcement";
+"MTune 启动（版本 \\(Self.appVersion)）" = "MTune started (version \\(Self.appVersion))";
+"MTune 是一款聚合网易云音乐、QQ 音乐与酷狗音乐歌单同步能力的第三方音乐播放器客户端，仅供个人学习研究使用。" = "MTune is a third-party music player for syncing NetEase Cloud Music, QQ Music, and Kugou playlists. For personal learning only.";
+"MTune设置备份-\\(Self.backupDateString())" = "MTune-\\(Self.backupDateString())";
 "Cookie 格式或登录态无效，请确认已完整复制" = "Cookie format or sign-in state is invalid. Make sure the full Cookie was copied.";
 "DJ 节奏脉冲光效" = "DJ Beat Pulse";
 "iOS 26 原生液态玻璃 · 聚合网易云 / QQ / 酷狗\\n纯 SwiftUI · 完全开源" = "iOS 26 · / QQ / \\n SwiftUI ·";

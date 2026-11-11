@@ -69,6 +69,9 @@ struct BeansApp: App {
                 player.restorePersistedPlayMode()
                 player.resumePersistedPlaybackIfEnabled()
                 FontManager.reinstallIfNeeded()
+                // 自建后端在线时自动注册设备并开启心跳（部署好重启即连，无需重新构建）。
+                // 完全异步；后端离线时静默失败，不弹提示、不阻塞首帧与媒体恢复。
+                await DeviceReporter.shared.reportLaunch()
             }
             .onChange(of: scenePhase) { phase in
                 guard phase == .active else { return }

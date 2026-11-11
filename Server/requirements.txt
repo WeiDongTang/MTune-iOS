@@ -1,0 +1,7 @@
+# 精简依赖：Web 框架 + ASGI + HTTP 客户端 + multipart + AES-CTR 工具
+# 仅使用标准库 sqlite3 做持久化，不引入 SQLAlchemy / Redis / Celery。
+fastapi>=0.110,<1.0
+uvicorn[standard]>=0.29,<1.0
+httpx>=0.26,<1.0
+python-multipart>=0.0.9,<1.0
+cryptography>=41,<50

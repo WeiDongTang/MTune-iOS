@@ -178,11 +178,12 @@ struct QishuiSearchPageState {
 final class QishuiAPI: ObservableObject {
     static let shared = QishuiAPI()
 
-    /// 汽水音源接口地址（可配置）。原项目作者的代理服务已不再默认连接：
-    /// 后续自建后端时，把地址写入 UserDefaults 的 beans.qishui.apiBaseURL 即可启用，
-    /// 也可在设置页加输入框绑定同一个 key。未配置时使用保留域名，不会连任何外部主机。
+    /// 汽水音源接口地址（可配置）。默认连接自建后端的 /qishui 解析服务，
+    /// 与设备上报 / 反馈 / 云控共用同一个域名（见 MTuneBackend）。
+    /// 仍可通过 UserDefaults 的 beans.qishui.apiBaseURL 覆盖。
+    /// 后端未部署或不可达时，汽水音源返回空结果 / 错误，不影响其他音源与本地功能。
     private static let baseURLKey = "beans.qishui.apiBaseURL"
-    private static let defaultBaseURL = "https://backend.invalid/qishui"
+    private static let defaultBaseURL = MTuneBackend.qishuiRoot
     private static let fastCatalogPaths: Set<String> = [
         "/search/mixed", "/search", "/search/playlist", "/recommend/playlist"
     ]
@@ -548,7 +549,7 @@ final class QishuiAPI: ObservableObject {
         request.timeoutInterval = Self.fastCatalogPaths.contains(path) ? 15 : 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
