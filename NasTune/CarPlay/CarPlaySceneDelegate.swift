@@ -25,9 +25,11 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate {
         interfaceController.setRootTemplate(rootTemplate(), animated: true, completion: nil)
     }
 
+    /// 官方协议：音频类的断开回调为 didDisconnectInterfaceController:
+    /// （didDisconnect:from: 仅用于导航类 App；写错会导致回调永不触发）。
     func templateApplicationScene(
         _ templateApplicationScene: CPTemplateApplicationScene,
-        didDisconnect interfaceController: CPInterfaceController
+        didDisconnectInterfaceController interfaceController: CPInterfaceController
     ) {
         self.interfaceController = nil
     }

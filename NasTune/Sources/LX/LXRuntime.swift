@@ -7,7 +7,9 @@ import JavaScriptCore
 /// 复刻洛雪音乐自定义音源的 globalThis.lx 事件协议。
 /// 合规要点（App Store 2.5.2）：脚本必须随二进制打包 / 用户运行时自行导入，
 /// 绝不由 App 在线下载执行。AppStore target 通过 NASTUNE_APPSTORE 编译条件彻底移除本模块。
-final class LXRuntime {
+/// 并发契约：JSContext/JSValue 不是 Sendable，本类所有脚本调用都收敛到私有串行队列
+/// `queue` 上执行；跨 actor 只传递纯值参数与 CheckedContinuation，故声明 @unchecked Sendable。
+final class LXRuntime: @unchecked Sendable {
 
     enum RuntimeError: LocalizedError {
         case contextUnavailable
@@ -52,8 +54,12 @@ final class LXRuntime {
     func getMusicUrl(source: String, songId: String, quality: String,
                      timeout: TimeInterval = 12) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
+            // 在并发闭包外取出 JS 对象，避免闭包捕获非 Sendable 的 self。
+            // JSContext/JSValue 由串行队列保护，仅在该队列上使用。
+            let ctx = self.context
+            let handler = self.musicUrlHandler
             queue.async {
-                guard let ctx = self.context, let handler = self.musicUrlHandler else {
+                guard ctx != nil, let handler = handler else {
                     continuation.resume(throwing: RuntimeError.noMusicUrlHandler)
                     return
                 }
