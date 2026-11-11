@@ -10,8 +10,8 @@ struct NowPlayingView: View {
     var body: some View {
         ZStack {
             ambientBackground
-            NowPlayingContent(discSize: 236, isSheet: true,
-                              showDownloadSheet: $showDownloadSheet)
+            NowPlayingContent(showDownloadSheet: $showDownloadSheet,
+                              discSize: 236, isSheet: true)
         }
         .sheet(isPresented: $showDownloadSheet) {
             if let track = player.current { DownloadSheet(track: track) }
@@ -266,8 +266,8 @@ struct PadNowPlayingPanel: View {
     @State private var showDownloadSheet = false
 
     var body: some View {
-        NowPlayingContent(discSize: 208, isSheet: false,
-                          showDownloadSheet: $showDownloadSheet)
+        NowPlayingContent(showDownloadSheet: $showDownloadSheet,
+                          discSize: 208, isSheet: false)
             .padding(.horizontal, 28)
             .sheet(isPresented: $showDownloadSheet) {
                 if let track = player.current { DownloadSheet(track: track) }

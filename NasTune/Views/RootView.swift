@@ -109,10 +109,18 @@ struct PadRootView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility) {
-            List(selection: $section) {
+            // iOS 上 List(selection:content:) 被标记为 unavailable（macOS-only 单选）。
+            // 改用手动 selection + 行背景高亮，行为在 iPhone/iPad 一致且 iOS 16 可用。
+            List {
                 ForEach(PadSection.allCases) { item in
-                    Label(item.title, systemImage: item.icon)
-                        .tag(item)
+                    Button {
+                        section = item
+                    } label: {
+                        Label(item.title, systemImage: item.icon)
+                            .foregroundColor(section == item ? NT.brand : NT.ink)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(section == item ? NT.brandSoft : Color.clear)
                 }
             }
             .listStyle(.sidebar)

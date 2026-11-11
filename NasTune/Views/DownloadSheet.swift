@@ -38,7 +38,7 @@ struct DownloadSheet: View {
                     }
                 }
 
-                Section("音质 · 按该源可用档动态渲染") {
+                Section {
                     ForEach(qualities) { q in
                         Button { quality = q } label: {
                             HStack(spacing: 10) {
@@ -67,13 +67,17 @@ struct DownloadSheet: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(quality == q ? .isSelected : [])
                     }
+                } header: {
+                    Text("音质 · 按该源可用档动态渲染")
                 } footer: {
                     Text("自研 JSC 运行时不受洛雪移动端 4 档白名单限制，脚本声明的档位均可传入。")
                 }
 
-                Section("保存位置") {
+                Section {
                     locationRow(.synologyNAS)
                     locationRow(.appSandbox)
+                } header: {
+                    Text("保存位置")
                 } footer: {
                     Text("回写群晖用官方 SYNO.FileStation.Upload / WebDAV PUT；overwrite=false，重名不覆盖。上传后 App 自建索引立即可见，Audio Station 需手动重建索引。")
                 }

@@ -26,7 +26,7 @@ struct SettingsView: View {
                 }
             }
 
-            Section("群晖 NAS 连接") {
+            Section {
                 TextField("https://nas.example.com:5001", text: $settings.nasHost)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -57,11 +57,13 @@ struct SettingsView: View {
                     Text(settings.isConfigured ? "已配置" : "待配置")
                         .foregroundColor(settings.isConfigured ? NT.ink2 : NT.amber)
                 }
+            } header: {
+                Text("群晖 NAS 连接")
             } footer: {
                 Text("播放流走 WebDAV（原生 Range），索引走 File Station 自建。Audio Station 仅作可选增强，不依赖其私有 Web API。")
             }
 
-            Section("下载与归档") {
+            Section {
                 Picker("默认音质", selection: $settings.defaultQuality) {
                     ForEach(MusicQuality.allCases) { q in
                         Text(q.label).tag(q)
@@ -77,12 +79,14 @@ struct SettingsView: View {
                 TextField("独立可写账号（仅授权归档目录）", text: $settings.writableAccount)
                     .textInputAutocapitalization(.never)
                 Toggle("第三方内容下载需显式确认", isOn: $settings.thirdPartyDownloadConfirmed)
+            } header: {
+                Text("下载与归档")
             } footer: {
                 Text("回写群晖使用官方 SYNO.FileStation.Upload；overwrite=false，重名走重复扫描，绝不静默覆盖。上传后重扫目录即可在 App 内立即可见。")
             }
 
             #if !NASTUNE_APPSTORE
-            Section("音源管理") {
+            Section {
                 SecureField("API Key（仅存 Keychain，绝不入仓）", text: $apiKey)
                     .textInputAutocapitalization(.never)
                 Button("保存 API Key") {
@@ -118,6 +122,8 @@ struct SettingsView: View {
                     Text(settings.hasImportedScript ? "已导入" : "未导入")
                         .foregroundColor(settings.hasImportedScript ? NT.ink2 : NT.amber)
                 }
+            } header: {
+                Text("音源管理")
             } footer: {
                 Text("音源脚本必须符合 App Store 2.5.2：随二进制打包或用户运行时自行导入，绝不在线下载执行。App Store 版会彻底移除本模块。")
             }

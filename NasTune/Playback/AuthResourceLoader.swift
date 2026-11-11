@@ -53,11 +53,17 @@ final class AuthResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
 
         if let dataRequest = loadingRequest.dataRequest {
-            let offset = Int(dataRequest.requestedOffset)
-            let length = Int(dataRequest.requestedLength)
-            if offset > 0 || dataRequest.requestsAllDataToEndOfFile == false {
-                let end = offset + length - 1
-                request.setValue("bytes=\(offset)-\(max(offset, end))", forHTTPHeaderField: "Range")
+            // requestsAllDataToEndOfFile 在 iOS 的 AVAssetResourceLoadingDataRequest 上不可用。
+            // requestedLength == Int.max 表示「读到文件末尾」，此时用开放式 Range 避免整数溢出。
+            let offset = Int64(dataRequest.requestedOffset)
+            let length = dataRequest.requestedLength
+            if offset > 0 {
+                if length == Int.max || length <= 0 {
+                    request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+                } else {
+                    let end = offset + Int64(length) - 1
+                    request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+                }
             }
         }
 
