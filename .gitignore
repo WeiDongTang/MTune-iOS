@@ -1,25 +1,11 @@
-# 生成物
+*.xcodeproj/
 build/
-DerivedData/
-*.xcarchive
-*.ipa
-*.app/
-NasTune.xcodeproj/
-xcuserdata/
-*.xcuserstate
-*.xcscmblueprint
-*.xccheckout
-
-# 系统
 .DS_Store
-*.swp
-
-# 敏感资产：绝不入仓
-*.p12
-*.pem
-*.mobileprovision
-*.cer
-.env
-.env.*
-*apikey*
-*secret*
+version.txt
+*.ipa
+work/
+_*.swift
+_*.py
+_*.ps1
+_*.js
+_*.txt

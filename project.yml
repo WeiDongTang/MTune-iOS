@@ -1,88 +1,92 @@
-# NasTune · XcodeGen 工程描述
-# 生成：xcodegen generate --spec project.yml
-# 说明：使用声明式工程描述而非手写 project.pbxproj，避免 UUID / 格式错误导致 CI 反复失败。
-#       零第三方依赖、零 CocoaPods / SPM 包，CI 只需 Xcode + XcodeGen。
-
-name: NasTune
+name: Beans
 
 options:
-  bundleIdPrefix: cn.nastune
   deploymentTarget:
     iOS: "16.0"
-  groupSortPosition: top
-  createIntermediateGroups: true
-
-# 两个变体共享同一份源码清单：
-#   Debug / Release = Sideload 全功能（NASTUNE_SIDELOAD）
-#   AppStore        = 精简版（NASTUNE_APPSTORE，编译期彻底移除第三方音源模块，非远程开关）
-configs:
-  Debug: debug
-  Release: release
-  AppStore: release
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    TARGETED_DEVICE_FAMILY: "1,2"
-    SUPPORTS_MACCATALYST: "NO"
-    GENERATE_INFOPLIST_FILE: "NO"
-    ALWAYS_SEARCH_USER_PATHS: "NO"
-    CLANG_ENABLE_MODULES: "YES"
-    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "NASTUNE_SIDELOAD"
-    # 未签名构建：不要求证书 / 描述文件 / Team
-    CODE_SIGNING_ALLOWED: "NO"
-    CODE_SIGNING_REQUIRED: "NO"
-    CODE_SIGN_IDENTITY: ""
-    EXPANDED_CODE_SIGN_IDENTITY: ""
-    DEVELOPMENT_TEAM: ""
-    PROVISIONING_PROFILE_SPECIFIER: ""
-  configs:
-    AppStore:
-      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "NASTUNE_APPSTORE"
 
 targets:
-  NasTune:
+  Beans:
     type: application
     platform: iOS
-    deploymentTarget: "16.0"
     sources:
-      - path: NasTune
+      - Beans
+    resources:
+      - Beans/en.lproj
+      - Beans/zh-Hans.lproj
+      - Beans/Resources/XProfile.html
+      - Beans/Resources/CeruBilibili-LICENSE.txt
+      - Beans/Resources/SimpleIcons-LICENSE.txt
+      - Beans/Resources/CeruBilibili-NOTICE.md
     settings:
       base:
-        INFOPLIST_FILE: "NasTune/Config/Info.plist"
-        PRODUCT_BUNDLE_IDENTIFIER: "cn.nastune.ios.sideload"
-        MARKETING_VERSION: "0.1.0"
+        PRODUCT_BUNDLE_IDENTIFIER: cn.nastune.ios.sideload
+        MARKETING_VERSION: "3.0.0"
         CURRENT_PROJECT_VERSION: "1"
-        ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon"
-        SWIFT_EMIT_LOC_STRINGS: "YES"
-        CODE_SIGNING_ALLOWED: "NO"
-        CODE_SIGNING_REQUIRED: "NO"
-        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
-      configs:
-        AppStore:
-          PRODUCT_BUNDLE_IDENTIFIER: "cn.nastune.ios"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: Beans/Beans-Bridging-Header.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Beans/Beans.entitlements
+    info:
+      path: Beans/Info.plist
+      properties:
+        CFBundleDisplayName: NasTune
+        LSRequiresIPhoneOS: true
+        NSLocalNetworkUsageDescription: NasTune 需要访问局域网以连接您的群晖 NAS 并播放其中的音乐。
+        NSBonjourServices:
+          - _http._tcp
+          - _afpovertcp._tcp
+          - _smb._tcp
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIBackgroundModes: [audio]
+        UILaunchScreen:
+          UIImageName: LaunchBackground
+          UIColorName: LaunchBackgroundColor
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiresFullScreen: false
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CADisableMinimumFrameDurationOnPhone: true
+        UISupportsCarPlay: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+  BeansTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - BeansTests
+    dependencies:
+      - target: Beans
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.beans.app.tests
 
 schemes:
-  NasTune:
+  Beans:
     build:
       targets:
-        NasTune: all
+        Beans: all
     run:
       config: Debug
+    archive:
+      config: Release
     test:
-      config: Debug
-    profile:
-      config: Release
-    analyze:
-      config: Debug
-    archive:
-      config: Release
-  NasTune-AppStore:
-    build:
       targets:
-        NasTune: all
-    run:
-      config: AppStore
-    archive:
-      config: AppStore
+        - BeansTests

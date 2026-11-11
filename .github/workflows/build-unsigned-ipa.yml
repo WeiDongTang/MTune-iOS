@@ -1,157 +1,89 @@
 name: Build Unsigned IPA
 
 on:
-  push:
-    branches: [ main ]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-  pull_request:
-    branches: [ main ]
   workflow_dispatch:
-    inputs:
-      configuration:
-        description: '构建配置（Release = Sideload 全功能 / AppStore = 精简版）'
-        required: false
-        default: 'Release'
-        type: choice
-        options:
-          - Release
-          - AppStore
-
-concurrency:
-  group: unsigned-ipa-${{ github.ref }}
-  # 不取消进行中的构建：macOS runner 排队较久，重复推送时让新 run 排队即可，
-  # 避免出现「任何步骤都未执行就被 cancelled」的假失败。
-  cancel-in-progress: false
+  push:
+    branches: [main]
 
 permissions:
-  contents: read
+  contents: write
+
+# 同一时刻只允许一个构建，避免并发 archive 互相覆盖 derivedData
+concurrency:
+  group: unsigned-ipa
+  cancel-in-progress: false
 
 jobs:
-  build:
-    name: Archive & package unsigned IPA
-    # macos-14 镜像已于 2026-11-02 被 GitHub 正式退役（官方 changelog），
-    # 继续使用会导致 job 无法分配 runner 并被立即 cancelled。
-    # macos-latest 当前为 macOS 26 / arm64，与同账户已验证成功的 SynoCam 一致。
-    runs-on: macos-latest
-    timeout-minutes: 45
-
-    env:
-      CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
-
+  build-ipa:
+    # 必须是 iOS 26 SDK（Xcode 26）：源码中 if #available(iOS 26, *) 分支里
+    # 使用了 GlassEffectContainer / .glassEffect 等仅存在于 iOS 26 SDK 的符号，
+    # 旧 SDK 会在编译期报 "cannot find type"，#available 只做运行时保护。
+    # 部署目标单独设为 16.0（见 project.yml），SDK 与部署目标是两回事。
+    runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode
-        run: |
-          set -euo pipefail
-          # 不写死 Xcode 版本：macos-latest 镜像的 Xcode 会随 GitHub 更新。
-          # 优先沿用 runner 已选定的 Xcode；仅当 xcodebuild 不可用时才自动探测。
-          if xcodebuild -version >/dev/null 2>&1; then
-            echo "沿用 runner 默认 Xcode：$(xcode-select -p)"
-          else
-            XCODE_APP=$(find /Applications -maxdepth 1 \( -name 'Xcode*.app' \) -print | sort | tail -1 || true)
-            if [ -z "$XCODE_APP" ]; then
-              echo "::error::未在 /Applications 找到 Xcode"
-              ls -la /Applications | head -40
-              exit 1
-            fi
-            echo "切换到 Xcode: $XCODE_APP"
-            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          fi
-          xcodebuild -version
-          swift --version
-          echo "可用 SDK："
-          xcodebuild -showsdks | grep -i ios || true
-
       - name: Install XcodeGen
+        run: HOMEBREW_NO_REQUIRE_TAP_TRUST=1 brew install xcodegen
+
+      - name: Show toolchain
         run: |
-          set -euo pipefail
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
-          fi
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            echo "::error::XcodeGen 安装失败，请检查 Homebrew 网络"
-            exit 1
-          fi
-          xcodegen --version
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          swift --version
 
       - name: Generate Xcode project
-        run: |
-          set -euo pipefail
-          xcodegen generate --spec project.yml
-          test -f NasTune.xcodeproj/project.pbxproj
-          xcodebuild -list -project NasTune.xcodeproj
+        run: xcodegen generate
 
-      - name: Archive (unsigned)
+      - name: Build (unsigned)
         run: |
-          set -euo pipefail
-          mkdir -p build
+          set -o pipefail
           xcodebuild \
-            -project NasTune.xcodeproj \
-            -scheme NasTune \
-            -configuration "$CONFIG" \
+            -project Beans.xcodeproj \
+            -scheme Beans \
+            -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/DerivedData \
-            -archivePath build/NasTune.xcarchive \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            EXPANDED_CODE_SIGN_IDENTITY="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            DEVELOPMENT_TEAM="" \
-            clean archive 2>&1 | tee build/xcodebuild.log
-        shell: bash
+            build 2>&1 | tee xcodebuild.log
+
+      - name: Verify deployment target and unsigned payload
+        run: |
+          APP="build/Build/Products/Release-iphoneos/Beans.app"
+          test -d "$APP" && test -f "$APP/Info.plist" && test -x "$APP/Beans"
+          echo "== Info.plist =="
+          plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDisplayName|NSLocalNetworkUsageDescription"
+          echo "== 签名检查（应为空）=="
+          if [ -d "$APP/_CodeSignature" ] || [ -f "$APP/embedded.mobileprovision" ]; then
+            echo "错误：产物被签名了"; exit 1
+          fi
+          MIN=$(plutil -extract MinimumOSVersion raw "$APP/Info.plist")
+          echo "MinimumOSVersion=$MIN"
+          [ "$MIN" = "16.0" ] || { echo "错误：部署目标不是 16.0"; exit 1; }
 
       - name: Package unsigned IPA
         run: |
-          set -euo pipefail
-          APP=$(find build/NasTune.xcarchive/Products/Applications -maxdepth 1 -type d -name '*.app' | head -1)
-          if [ -z "$APP" ]; then
-            echo "::error::archive 内未找到 .app"
-            find build/NasTune.xcarchive -maxdepth 4 | head -60
-            exit 1
-          fi
-          echo "找到 App: $APP"
-          rm -rf build/Payload
-          mkdir -p build/Payload
-          cp -R "$APP" build/Payload/
-          (cd build && zip -qry NasTune-unsigned.ipa Payload)
-          unzip -l build/NasTune-unsigned.ipa | grep -E 'Payload/[^/]+\.app/(Info\.plist|[^/]+)$' | head -10
-          ls -lh build/NasTune-unsigned.ipa
-          # 确认确实未签名
-          if codesign -dv "$APP" 2>/dev/null; then
-            echo "::warning::产物带有签名信息（未签名构建预期应为空）"
-          else
-            echo "确认：产物未签名"
-          fi
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Beans.app Payload/
+          # 普通 zip，避免 macOS 资源派生数据破坏第三方签名器兼容性
+          zip -qry NasTune-unsigned.ipa Payload
+          unzip -t NasTune-unsigned.ipa
+          test -d Payload/Beans.app
+          test -f Payload/Beans.app/Info.plist
+          test -x Payload/Beans.app/Beans
 
-      - name: Collect failure logs
-        if: failure()
-        run: |
-          echo "===== xcodebuild 失败日志尾部 ====="
-          if [ -f build/xcodebuild.log ]; then
-            grep -nE '(error:|warning: .*deprecated|\*\* ARCHIVE FAILED \*\*|\*\* BUILD FAILED \*\*)' build/xcodebuild.log | tail -80 || true
-            tail -120 build/xcodebuild.log || true
-          else
-            find . -name '*.log' -maxdepth 3 -print
-          fi
-
-      - name: Upload unsigned IPA
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: NasTune-unsigned-ipa-${{ env.CONFIG }}
-          path: build/NasTune-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 30
+          name: NasTune-unsigned-ipa
+          path: NasTune-unsigned.ipa
 
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xcodebuild-log-${{ env.CONFIG }}
-          path: build/xcodebuild.log
-          if-no-files-found: ignore
-          retention-days: 14
+          name: xcodebuild-log
+          path: xcodebuild.log

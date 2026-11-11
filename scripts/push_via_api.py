@@ -19,11 +19,27 @@ import datetime
 import json
 import os
 import sys
+import time
 
 try:
     import requests
 except ImportError:
     sys.exit("缺少 requests：pip3 install requests")
+
+_SESSION = None
+
+
+def session():
+    """复用 TCP/TLS 连接，避免 200+ 个 blob 逐个握手时被中途断连。"""
+    global _SESSION
+    if _SESSION is None:
+        s = requests.Session()
+        adapter = requests.adapters.HTTPAdapter(
+            pool_connections=4, pool_maxsize=4, max_retries=0
+        )
+        s.mount('https://', adapter)
+        _SESSION = s
+    return _SESSION
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.environ.get('NASTUNE_REPO', 'WeiDongTang/NasTune-iOS')
@@ -60,10 +76,30 @@ EXCLUDE_EXT = {'.ipa', '.xcarchive', '.pyc', '.p12', '.pem', '.mobileprovision'}
 
 
 def api(method, path, payload=None):
-    r = requests.request(
-        method, f'https://api.github.com{path}',
-        headers=HEADERS, json=payload, timeout=40
-    )
+    """带指数退避重试：GitHub 在大批量 blob 上传时会偶发断连 / 5xx。
+    GET 与幂等的 POST(blobs/trees) 均可安全重试；PATCH refs 也幂等（同 sha）。"""
+    url = f'https://api.github.com{path}'
+    last_exc = None
+    for attempt in range(6):
+        try:
+            r = session().request(
+                method, url, headers=HEADERS, json=payload, timeout=60
+            )
+            if r.status_code in (429, 500, 502, 503, 504):
+                wait = min(2 ** attempt, 20)
+                print(f'  [重试 {attempt+1}/6] HTTP {r.status_code}，{wait}s 后重试…')
+                time.sleep(wait)
+                continue
+            return r
+        except (requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError) as e:
+            last_exc = e
+            wait = min(2 ** attempt, 20)
+            print(f'  [重试 {attempt+1}/6] 连接中断 {type(e).__name__}，{wait}s 后重试…')
+            time.sleep(wait)
+    if last_exc:
+        sys.exit(f'错误：{path} 连续 6 次连接失败：{last_exc}')
     return r
 
 
