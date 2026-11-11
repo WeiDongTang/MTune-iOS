@@ -2,6 +2,7 @@
 
 import Foundation
 import CryptoKit
+@preconcurrency import Dispatch
 @preconcurrency import JavaScriptCore
 
 // MARK: - LX 自定义音源脚本运行时（v2.3 · 对齐 LX Music 官方协议）
@@ -76,6 +77,12 @@ final class LXRuntime: @unchecked Sendable {
     private final class JSValueBox: @unchecked Sendable {
         let value: JSValue?
         init(_ value: JSValue?) { self.value = value }
+    }
+
+    /// DispatchWorkItem 非 Sendable，用盒子承载以便在 @Sendable 闭包里取消超时任务
+    private final class TimeoutBox: @unchecked Sendable {
+        let item: DispatchWorkItem
+        init(_ item: DispatchWorkItem) { self.item = item }
     }
 
     /// 保证 CheckedContinuation 只被 resume 一次（成功 / 失败 / 超时三者竞争）
@@ -223,12 +230,13 @@ final class LXRuntime: @unchecked Sendable {
             let timeoutItem = DispatchWorkItem {
                 guardBox.finish(.failure(RuntimeError.timeout))
             }
+            let timeoutBox = TimeoutBox(timeoutItem)
             queue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
 
             DispatchQueue.main.async {
                 let ctx = box.context
                 guard let fn = ctx.objectForKeyedSubscript("__lxInvoke") else {
-                    timeoutItem.cancel()
+                    timeoutBox.item.cancel()
                     guardBox.finish(.failure(RuntimeError.noRequestHandler))
                     return
                 }
@@ -246,7 +254,7 @@ final class LXRuntime: @unchecked Sendable {
                 ]
 
                 let callback: @convention(block) (JSValue?, JSValue?) -> Void = { value, error in
-                    timeoutItem.cancel()
+                    timeoutBox.item.cancel()
                     if let error = error, !error.isNull, !error.isUndefined {
                         guardBox.finish(.failure(RuntimeError.scriptFailed(
                             error.toString() ?? "未知错误")))
