@@ -44,7 +44,7 @@ private enum NASKeychain {
     }
 }
 
-// MARK: - 群晖服务（UI 与播放层共享）
+// MARK: - NAS 服务（UI 与播放层共享，v3.1 起统一调度三种服务类型）
 @MainActor
 final class NASService: ObservableObject {
     static let shared = NASService()
@@ -52,12 +52,16 @@ final class NASService: ObservableObject {
     @Published var connection: NASConnection
     @Published private(set) var items: [NASItem] = []
     @Published private(set) var activeChannel: NASActiveChannel = .unknown
-    @Published private(set) var channelNote: String = "尚未连接群晖，或未执行通道探测。"
+    @Published private(set) var channelNote: String = "尚未连接 NAS，或未执行通道探测。"
     @Published private(set) var isLoading = false
     @Published private(set) var lastError: String?
     @Published var isConnected = false
 
-    private var client: NASClient
+    // 三个后端客户端，按服务类型 / 曲目类型分发
+    private var synologyClient: NASClient
+    private var feiniuClient: FeiNiuClient
+    private var subsonicClient: OpenSubsonicClient
+
     private let cacheURL: URL = {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return dir.appendingPathComponent("nas-library-cache.json")
@@ -66,34 +70,48 @@ final class NASService: ObservableObject {
     private init() {
         let c = NASConnection.load()
         connection = c
-        client = NASClient(config: c, credential: { NASKeychain.read() })
+        let credential: () -> String? = { NASKeychain.read() }
+        synologyClient = NASClient(config: c, credential: credential)
+        feiniuClient = FeiNiuClient(config: c, credential: credential)
+        subsonicClient = OpenSubsonicClient(config: c, credential: credential)
         restoreCache()
     }
 
     // MARK: - 配置
 
+    /// v3.1：完整配置保存（支持三种服务类型）
+    func save(connection c: NASConnection, password: String) {
+        connection = c
+        c.save()
+        if !password.isEmpty { NASKeychain.save(password) }
+        synologyClient.update(config: c)
+        feiniuClient.update(config: c)
+        subsonicClient.update(config: c)
+        activeChannel = .unknown
+        isConnected = false
+    }
+
+    /// 兼容旧调用点（群晖三通道）
     func save(host: String, account: String, password: String,
               webDAVPort: Int, musicRoot: String, channel: NASChannel) {
-        var c = NASConnection()
+        var c = connection
         c.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         c.account = account.trimmingCharacters(in: .whitespacesAndNewlines)
         c.webDAVPort = webDAVPort
         c.musicRoot = musicRoot.isEmpty ? "/music" : musicRoot
         c.channel = channel
-        connection = c
-        c.save()
-        if !password.isEmpty { NASKeychain.save(password) }
-        client.update(config: c)
-        activeChannel = .unknown
-        isConnected = false
+        c.provider = .synology
+        save(connection: c, password: password)
     }
 
     func clear() {
-        var c = NASConnection()
+        let c = NASConnection()
         connection = c
         c.save()
         NASKeychain.remove()
-        client.update(config: c)
+        synologyClient.update(config: c)
+        feiniuClient.update(config: c)
+        subsonicClient.update(config: c)
         items = []
         activeChannel = .unknown
         isConnected = false
@@ -104,7 +122,7 @@ final class NASService: ObservableObject {
 
     // MARK: - 连接 / 列库
 
-    /// 探测通道 + 拉取全库。任一步失败都会给出明确中文原因并保留旧曲库。
+    /// 按服务类型连接 + 拉取全库。任一步失败都会给出明确中文原因并保留旧曲库。
     func connect(forceRefresh: Bool = false) async {
         guard connection.isValid else {
             lastError = NASError.notConfigured.localizedDescription
@@ -118,48 +136,78 @@ final class NASService: ObservableObject {
         lastError = nil
         defer { isLoading = false }
         do {
-            let ch = await client.resolveChannel()
-            activeChannel = ch
-            channelNote = client.channelNote
-            if ch == .unavailable {
-                throw NASError.audioStationUnavailable(channelNote)
+            let library: [NASItem]
+            switch connection.provider {
+            case .synology:
+                let ch = await synologyClient.resolveChannel()
+                activeChannel = ch
+                channelNote = synologyClient.channelNote
+                if ch == .unavailable {
+                    throw NASError.audioStationUnavailable(channelNote)
+                }
+                library = try await synologyClient.fetchLibrary()
+            case .feiniu:
+                library = try await feiniuClient.fetchLibrary()
+                activeChannel = feiniuClient.activeChannel
+                channelNote = feiniuClient.channelNote
+            case .subsonic:
+                library = try await subsonicClient.fetchLibrary()
+                activeChannel = subsonicClient.activeChannel
+                channelNote = subsonicClient.channelNote
             }
-            let library = try await client.fetchLibrary()
             items = library
             isConnected = true
             persistCache()
         } catch {
             lastError = error.localizedDescription
-            // 会话类错误：清 sid，下次自动重新登录
-            if case NASError.sessionExpired = error { client.invalidateSession() }
+            // 会话类错误：清 sid / token，下次自动重新登录
+            if case NASError.sessionExpired = error {
+                synologyClient.invalidateSession()
+                feiniuClient.update(config: connection)
+                subsonicClient.update(config: connection)
+            }
         }
     }
 
-    /// 切换通道后立即重新探测 + 重新列库（让开关真正起作用）
+    /// 切换群晖通道后立即重新探测 + 重新列库（让开关真正起作用）
     func changeChannel(_ channel: NASChannel) async {
+        guard connection.provider == .synology else { return }
         var c = connection
         c.channel = channel
         connection = c
         c.save()
-        client.update(config: c)
+        synologyClient.update(config: c)
         await connect(forceRefresh: true)
     }
 
     func refresh() async { await connect(forceRefresh: true) }
 
-    // MARK: - 播放地址（供 PlayerManager 调用）
+    // MARK: - 播放地址（供 PlayerManager 调用，按曲目类型分发）
 
-    /// 解析单个曲目的可播放地址。会话型直链每次都重新换，避免 _sid 过期导致 403。
+    /// 解析单个曲目的可播放地址。会话型直链每次都重新换，避免 token / _sid 过期导致 403。
     func playback(for item: NASItem) async throws -> NASPlayback {
-        do {
-            return try await client.playback(for: item)
-        } catch NASError.sessionExpired {
-            client.invalidateSession()
-            return try await client.playback(for: item)
+        switch item.kind {
+        case .audioStation, .file:
+            do {
+                return try await synologyClient.playback(for: item)
+            } catch NASError.sessionExpired {
+                synologyClient.invalidateSession()
+                return try await synologyClient.playback(for: item)
+            }
+        case .feiniu:
+            return try await feiniuClient.playback(for: item)
+        case .subsonic:
+            return try await subsonicClient.playback(for: item)
         }
     }
 
-    func coverURL(for item: NASItem) -> URL? { client.coverURL(for: item) }
+    func coverURL(for item: NASItem) -> URL? {
+        switch item.kind {
+        case .audioStation, .file: return synologyClient.coverURL(for: item)
+        case .feiniu: return feiniuClient.coverURL(for: item)
+        case .subsonic: return subsonicClient.coverURL(for: item)
+        }
+    }
 
     /// Song.nasItem.key → NASItem（持久化还原后仍能找到）
     func item(forKey key: String) -> NASItem? { items.first { $0.key == key } }

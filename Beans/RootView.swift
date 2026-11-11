@@ -398,9 +398,7 @@ struct RootView: View {
             normalizeTabSelection()
         }
         .onReceive(NotificationCenter.default.publisher(for: .beansSearchBackRequested)) { _ in
-            withAnimation(.easeInOut(duration: 0.22)) {
-                selection = .discover
-            }
+            selectTab(.discover)
         }
         .onReceive(NotificationCenter.default.publisher(for: .beansThemeToggleRequested)) { notification in
             let request = notification.object as? BeansThemeToggleRequest
@@ -605,9 +603,7 @@ struct RootView: View {
                 ) { tab in
                     guard selection != tab else { return }
                     BeansHaptics.select()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                        selection = tab
-                    }
+                    selectTab(tab)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -825,14 +821,8 @@ struct RootView: View {
                 }
             }
         }
-        .animation(
-            rootLayoutSettled ? .easeInOut(duration: 0.25) : nil,
-            value: selection
-        )
-        .animation(
-            rootLayoutSettled ? .easeInOut(duration: 0.25) : nil,
-            value: player.currentSong?.identityKey
-        )
+        .animation(nil, value: selection)
+        .animation(nil, value: player.currentSong?.identityKey)
     }
 
     private func iPadSidebar(
@@ -1063,11 +1053,21 @@ struct RootView: View {
         .buttonStyle(.plain)
     }
 
-    private func selectSidebarTab(_ tab: RootTab) {
+    /// 切换 Tab 一律不带动画事务：显式 withAnimation 会沿视图树传播，
+    /// 使目标页首帧的布局/异步状态写入被逐帧动画化（表现为整页上下抖动）。
+    /// .animation(nil, value:) 只能压隐式动画，压不住显式事务，故从赋值处根治。
+    private func selectTab(_ tab: RootTab) {
         guard selection != tab else { return }
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             selection = tab
         }
+    }
+
+    private func selectSidebarTab(_ tab: RootTab) {
+        guard selection != tab else { return }
+        selectTab(tab)
     }
 
     @MainActor
@@ -1115,9 +1115,7 @@ struct RootView: View {
         return Button {
             guard selection != tab else { return }
             BeansHaptics.select()
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
-                selection = tab
-            }
+            selectTab(tab)
         } label: {
             HStack(spacing: 14) {
                 if let assetName = tab.assetName(for: tabIconStyle) {
@@ -1241,14 +1239,10 @@ struct RootView: View {
             legacyFloatingTabBar
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
-        .animation(
-            rootLayoutSettled ? .easeInOut(duration: 0.25) : nil,
-            value: selection
-        )
-        .animation(
-            rootLayoutSettled ? .easeInOut(duration: 0.25) : nil,
-            value: player.currentSong?.identityKey
-        )
+        // Tab 切换不启用任何布局动画：内层 .animation 会覆盖外层的
+        // .animation(nil, value: selection)，曾是「我的 → 搜索」抖动的直接来源。
+        .animation(nil, value: selection)
+        .animation(nil, value: player.currentSong?.identityKey)
     }
 
     @ViewBuilder
@@ -1699,15 +1693,24 @@ private struct GlassTabBar: View {
                 dragX = value.location.x
                 let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
                 if tab != selection {
-                    selection = tab
-                    onSelect(tab)
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        selection = tab
+                        onSelect(tab)
+                    }
                 }
             }
             .onEnded { value in
                 let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
-                withAnimation(settle) {
+                // 仅让胶囊指示条归位带动画；selection 赋值不带事务，避免整页重新布局动画化
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
                     selection = tab
                     onSelect(tab)
+                }
+                withAnimation(settle) {
                     dragX = nil
                 }
                 isDragging = false

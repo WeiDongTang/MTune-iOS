@@ -1,5 +1,34 @@
 # NasTune 更新日志
 
+## 3.1.0（2026-11-11）
+
+### 新增功能
+
+- **多 NAS 服务类型**：「我的 → NAS 连接」现支持三种服务类型切换：
+  - 群晖 DSM（Audio Station / WebDAV + File Station / 自动）
+  - 飞牛 NAS 原生音乐 API（`/music/api/v1`，SHA256 登录 + token）
+  - OpenSubsonic / Subsonic 通用协议（MD5 token 认证，兼容飞牛音桥 / Navidrome / Airsonic 等）
+- 新增 `OpenSubsonicClient` / `FeiNiuClient` 两个客户端，`NASService` 改为按服务类型调度、
+  按 `NASItem.kind` 分发播放与封面，不新增任何 `SongSource` case。
+- **全新 App 图标**：现代简约扁平化风格，深蓝底 + 白色双八分音符 + 琥珀色同心声波弧。
+- **「我的」页平铺全部设置项**，取消右上角设置图标。
+- 新增 `docs/BACKEND_DEVELOPMENT_GUIDE.md`：逐行审计自源码的自建后端开发指南
+  （接口清单、字段契约、ID 与隐藏配色结论、云控参数全表、数据库、启用改动清单、安全合规）。
+
+### 修复
+
+- **群晖 402 误报**：登录接口错误与业务接口错误分开处理；`song.cgi` 等私有接口返回的
+  `402 Permission denied` 不再笼统报「登录失败」，改为给出权限说明与「改用 WebDAV / OpenSubsonic」建议，
+  并新增 DSM 官方错误码（400/401/402/403/406/407/408…）中文映射。
+- **「我的 → 搜索」转场抖动**：所有 Tab 切换统一走 `Transaction.disablesAnimations = true` 的 `selectTab`；
+  内层 `selection` 动画与搜索页热词/结果写入禁用隐式布局动画。
+- NAS 地址支持裸 IP（自动补 `http://`、去尾部斜杠），减少因地址格式导致的连接失败。
+
+### 其他
+
+- 设置入口文案「群晖 NAS 连接与曲库」改为「NAS 连接」；本地网络权限描述改为通用 NAS 表述。
+- 重写 GitHub 仓库简介、topics 与 `README.md`；版本号 3.1.0（build 3）。
+
 ## 3.0.1（2026-11-11）
 
 ### 变更

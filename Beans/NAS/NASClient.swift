@@ -77,7 +77,7 @@ final class NASClient {
         ]
         guard let url = comps?.url else { throw NASError.invalidURL }
         let (data, _) = try await session.data(from: url)
-        let json = try Self.parseEnvelope(data)
+        let json = try Self.parseEnvelope(data, api: "SYNO.API.Info")
         guard let body = json["data"] as? [String: Any] else {
             throw NASError.invalidResponse("SYNO.API.Info 无 data")
         }
@@ -93,7 +93,7 @@ final class NASClient {
             "format": "sid"
         ])
         let (data, _) = try await session.data(from: url)
-        let json = try Self.parseEnvelope(data)
+        let json = try Self.parseEnvelope(data, api: "SYNO.API.Auth")
         guard let body = json["data"] as? [String: Any],
               let token = body["sid"] as? String else {
             throw NASError.loginFailed("未返回 sid")
@@ -111,7 +111,7 @@ final class NASClient {
         switch config.channel {
         case .webdav:
             activeChannel = .webdav
-            channelNote = "按设置固定走 WebDAV + File Station（未探测 Audio Station）。"
+            channelNote = "按设置固定走 WebDAV + File Station（官方 API，不受 Audio Station 私有接口权限影响）。"
         case .audioStation:
             do {
                 try await probeAudioStation()
@@ -119,7 +119,7 @@ final class NASClient {
                 channelNote = "按设置走 Audio Station；列库 / 播放 / 封面均来自套件 API。"
             } catch {
                 activeChannel = .unavailable
-                channelNote = "Audio Station 探测失败：\(error.localizedDescription)。请确认套件已安装启用，或改用 WebDAV / 自动。"
+                channelNote = "Audio Station 探测失败：\(error.localizedDescription)。请确认套件已安装并给该账号授权，或改用 WebDAV / 自动 / OpenSubsonic。"
             }
         case .auto:
             do {
@@ -128,7 +128,7 @@ final class NASClient {
                 channelNote = "自动：检测到 Audio Station 可用，已选用（元数据更全）。"
             } catch {
                 activeChannel = .webdav
-                channelNote = "自动：Audio Station 不可用（\(error.localizedDescription)），已降级 WebDAV + File Station。"
+                channelNote = "自动：Audio Station 不可用（\(error.localizedDescription)），已降级到 WebDAV + File Station 官方 API。"
             }
         }
         return activeChannel
@@ -141,7 +141,7 @@ final class NASClient {
                                       extra: ["limit": "1", "offset": "0",
                                               "additional": "song_tag,song_audio"])
         let (data, _) = try await session.data(from: url)
-        let json = try Self.parseEnvelope(data)
+        let json = try Self.parseEnvelope(data, api: "SYNO.AudioStation.Song")
         guard let body = json["data"] as? [String: Any], body["songs"] != nil else {
             throw NASError.audioStationUnavailable("song.cgi 未返回 songs")
         }
@@ -161,7 +161,7 @@ final class NASClient {
                         "additional": "song_tag,song_audio,song_rating",
                         "sort_by": "title", "sort_direction": "asc"])
             let (data, _) = try await session.data(from: url)
-            let json = try Self.parseEnvelope(data)
+            let json = try Self.parseEnvelope(data, api: "SYNO.AudioStation.Song")
             guard let body = json["data"] as? [String: Any],
                   let songs = body["songs"] as? [[String: Any]] else { break }
             for item in songs {
@@ -202,7 +202,7 @@ final class NASClient {
             "limit": "1000", "offset": "0"
         ])
         let (data, _) = try await session.data(from: url)
-        let json = try Self.parseEnvelope(data)
+        let json = try Self.parseEnvelope(data, api: "SYNO.FileStation.List")
         guard let body = json["data"] as? [String: Any],
               let files = body["files"] as? [[String: Any]] else {
             throw NASError.invalidResponse("FileStation.List 无 files")
@@ -244,7 +244,7 @@ final class NASClient {
         switch activeChannel {
         case .audioStation:
             return try await listAudioStationSongs()
-        case .webdav, .unavailable, .unknown:
+        case .webdav, .unavailable, .unknown, .feiniu, .subsonic:
             return try await listMusicFiles(at: config.musicRoot)
         }
     }
@@ -258,21 +258,25 @@ final class NASClient {
         case .audioStation(let songID):
             let url = try audioStationCGI(cgi: "stream.cgi", api: "SYNO.AudioStation.Stream",
                                           method: "stream", version: 2, extra: ["id": songID])
-            var headers: [String: String] = ["User-Agent": "NasTune/3.0 (iOS)"]
+            var headers: [String: String] = ["User-Agent": "NasTune/3.1 (iOS)"]
             if let sid = sid { headers["Cookie"] = "sid=\(sid)" }
             return NASPlayback(url: url, headers: headers,
                                channel: .audioStation, sessionScoped: true)
 
         case .file(let path):
-            // WebDAV 原生 Range，Basic Auth 透传；不依赖 _sid 的 15 分钟超时
+            // WebDAV 原生 Range，Basic Auth 透传；不依赖 _sid 的短时超时
             guard let url = webDAVURL(for: path) else { throw NASError.invalidURL }
-            var headers: [String: String] = ["User-Agent": "NasTune/3.0 (iOS)"]
+            var headers: [String: String] = ["User-Agent": "NasTune/3.1 (iOS)"]
             if let account = Optional(config.account), let password = credential(),
                let auth = "\(account):\(password)".data(using: .utf8) {
                 headers["Authorization"] = "Basic \(auth.base64EncodedString())"
             }
             return NASPlayback(url: url, headers: headers,
                                channel: .webdav, sessionScoped: false)
+
+        case .feiniu, .subsonic:
+            // 这两类由 NASService 分发到对应客户端，群晖客户端不应收到
+            throw NASError.invalidResponse("曲目类型与群晖客户端不匹配")
         }
     }
 
@@ -287,7 +291,8 @@ final class NASClient {
     // MARK: - URL 构造
 
     private func baseURL() throws -> URL {
-        guard !config.host.isEmpty, let url = URL(string: config.host), url.scheme != nil else {
+        let host = config.normalizedHost
+        guard !host.isEmpty, let url = URL(string: host), url.scheme != nil else {
             throw NASError.notConfigured
         }
         return url
@@ -342,14 +347,20 @@ final class NASClient {
         return comps.url
     }
 
-    private static func parseEnvelope(_ data: Data) throws -> [String: Any] {
+    /// 统一信封解析。api 参数用于区分「登录接口」与「业务接口」：
+    /// Audio Station / File Station 等私有接口返回的 402 是权限问题，不能误报成「登录失败」。
+    private static func parseEnvelope(_ data: Data, api: String) throws -> [String: Any] {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NASError.invalidResponse("非 JSON 响应")
         }
         if let success = json["success"] as? Bool, !success {
             let code = (json["error"] as? [String: Any])?["code"] as? Int ?? -1
             if code == 105 || code == 106 || code == 119 { throw NASError.sessionExpired }
-            throw NASError.loginFailed("DSM 错误码 \(code)")
+            let hint = NASError.dsmHint(code)
+            if api == "SYNO.API.Auth" {
+                throw NASError.loginFailed(hint)
+            }
+            throw NASError.operationFailed("\(hint)（接口：\(api)）")
         }
         return json
     }

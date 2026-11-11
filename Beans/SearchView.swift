@@ -400,6 +400,14 @@ struct SearchView: View {
             homeSourceSnapshot = UserDefaults.standard.string(forKey: "beans.homeSource")
                 ?? SearchProvider.netease.rawValue
         }
+        // 首次进入搜索页时，热词/结果由并发网络回包陆续写入；禁止这些数据变化
+        // 触发任何隐式布局动画，避免与 iOS 26 搜索栏抽屉展开叠加成整页上下抖动。
+        .animation(nil, value: hotWords)
+        .animation(nil, value: songResults.count)
+        .animation(nil, value: artistResults.count)
+        .animation(nil, value: albumResults.count)
+        .animation(nil, value: playlistResults.count)
+        .animation(nil, value: hotLoadedProvider)
         .sheet(item: $showAddToPlaylist) { song in
             AddToLocalPlaylistSheet(song: song)
                 .environmentObject(theme)

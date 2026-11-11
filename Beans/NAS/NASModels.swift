@@ -1,6 +1,56 @@
 import Foundation
 
-// MARK: - 群晖连接通道
+// MARK: - NAS 服务类型（v3.1）
+/// 决定用哪套协议连 NAS。群晖沿用 Audio Station / WebDAV；飞牛用原生音乐 API；
+/// OpenSubsonic 是通用音乐协议（飞牛「音桥」、Navidrome、Airsonic、群晖上的 Subsonic 服务端都支持）。
+/// 引入「成熟通用协议」是为了绕开 Audio Station 私有接口（song.cgi 等）在部分 DSM 上返回 402 的问题。
+enum NASProvider: String, Codable, CaseIterable, Identifiable {
+    case synology
+    case feiniu
+    case subsonic
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .synology: return "群晖 NAS（Synology DSM）"
+        case .feiniu:   return "飞牛 NAS（原生音乐）"
+        case .subsonic: return "OpenSubsonic / Subsonic（通用）"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .synology: return "群晖"
+        case .feiniu:   return "飞牛"
+        case .subsonic: return "Subsonic"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .synology:
+            return "连接群晖 DSM，使用 Audio Station 或 WebDAV + File Station 通道。若 Audio Station 私有接口报错（如 402），请改用 WebDAV 或下方通用协议。"
+        case .feiniu:
+            return "连接飞牛 NAS 自带「音乐」应用（默认端口 5666），读取曲库 / 封面并播放。属非公开接口，固件升级后可能需调整；若失败请优先改用下方通用协议。"
+        case .subsonic:
+            return "标准 OpenSubsonic 协议，兼容飞牛「音桥」、Navidrome、Airsonic 等。推荐在 NAS 上部署音桥后使用：接口稳定、元数据最全，且不受 DSM 私有接口权限限制。"
+        }
+    }
+
+    /// host 输入框的占位提示（各服务默认端口不同）
+    var hostPlaceholder: String {
+        switch self {
+        case .synology: return "https://nas.example.com:5001"
+        case .feiniu:   return "http://192.168.1.10"
+        case .subsonic: return "http://192.168.1.10:14040"
+        }
+    }
+
+    static let storageKey = "nastune.nas.provider"
+}
+
+// MARK: - 群晖连接通道（群晖服务类型内部使用）
 /// 三通道可切换。Audio Station 是群晖自带音乐库服务，天生带曲库索引/专辑/封面/歌词，
 /// 最贴合音乐播放器；WebDAV + File Station 是标准协议与官方 API，最稳但需要自己解析元数据。
 enum NASChannel: String, Codable, CaseIterable, Identifiable {
@@ -46,28 +96,32 @@ enum NASActiveChannel: String {
     case unknown = "未探测"
     case audioStation = "Audio Station"
     case webdav = "WebDAV + File Station"
+    case feiniu = "飞牛原生音乐"
+    case subsonic = "OpenSubsonic / Subsonic"
     case unavailable = "不可用"
 }
 
 // MARK: - 曲目来源类型
-/// 区分 Audio Station 曲目 ID 与文件层路径，决定用哪个接口换播放地址。
+/// 区分各服务曲目的原生 ID / 文件层路径，决定用哪个接口换播放地址。
 enum NASItemKind: Codable, Hashable {
     case audioStation(songID: String)
     case file(path: String)
+    case feiniu(guid: String)
+    case subsonic(id: String)
 }
 
 // MARK: - 群晖曲目
 /// 挂在 Song.nasItem 上，随 Song 一起 Codable 持久化（播放队列、收藏、历史都能正确还原）。
 struct NASItem: Codable, Hashable, Identifiable {
     var id: String { key }
-    /// 稳定唯一键（Audio Station: 歌曲 ID；文件层: 完整路径）
+    /// 稳定唯一键（带服务前缀，避免跨服务冲突）
     let key: String
     let kind: NASItemKind
     let title: String
     let artist: String
     let album: String
     let duration: TimeInterval
-    /// Audio Station 封面 ID（封面走 cover.cgi，需要 _sid）
+    /// 封面 ID / 路径（Audio Station: cover.cgi；飞牛: static/cover；Subsonic: getCoverArt）
     let coverID: String?
 
     /// 由稳定哈希生成 Song.id：Swift 的 Hasher 每次启动种子随机，不能用于持久化，
@@ -78,13 +132,13 @@ struct NASItem: Codable, Hashable, Identifiable {
             hash ^= UInt64(byte)
             hash = hash &* 1_099_511_628_211
         }
-        // 高位段（1<<62 起）避开网易云/QQ 等在线平台 ID，同时恒为正
         return Int((hash & 0x3FFF_FFFF_FFFF_FFFF) | (1 << 62))
     }
 }
 
 // MARK: - 连接配置
 /// 密码不落 UserDefaults，单独存 Keychain。
+/// v3.1 起承载三种服务类型；自定义解码保证旧版本缓存（无新字段）也能安全读取。
 struct NASConnection: Codable, Equatable {
     var host: String = ""            // 例：https://nas.example.com:5001
     var account: String = ""
@@ -92,11 +146,47 @@ struct NASConnection: Codable, Equatable {
     var musicRoot: String = "/music"
     var useHTTPSForWebDAV: Bool = true
     var channel: NASChannel = .auto
+    // v3.1 新增
+    var provider: NASProvider = .synology
+    var feiniuPort: Int = 5666
+    var subsonicBasePath: String = "/rest"
+    var subsonicPlaintextPassword: Bool = false
 
     static let storageKey = "nastune.nas.connection.v1"
 
+    enum CodingKeys: String, CodingKey {
+        case host, account, webDAVPort, musicRoot, useHTTPSForWebDAV, channel
+        case provider, feiniuPort, subsonicBasePath, subsonicPlaintextPassword
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        account = try c.decodeIfPresent(String.self, forKey: .account) ?? ""
+        webDAVPort = try c.decodeIfPresent(Int.self, forKey: .webDAVPort) ?? 5006
+        musicRoot = try c.decodeIfPresent(String.self, forKey: .musicRoot) ?? "/music"
+        useHTTPSForWebDAV = try c.decodeIfPresent(Bool.self, forKey: .useHTTPSForWebDAV) ?? true
+        channel = try c.decodeIfPresent(NASChannel.self, forKey: .channel) ?? .auto
+        provider = try c.decodeIfPresent(NASProvider.self, forKey: .provider) ?? .synology
+        feiniuPort = try c.decodeIfPresent(Int.self, forKey: .feiniuPort) ?? 5666
+        subsonicBasePath = try c.decodeIfPresent(String.self, forKey: .subsonicBasePath) ?? "/rest"
+        subsonicPlaintextPassword = try c.decodeIfPresent(Bool.self, forKey: .subsonicPlaintextPassword) ?? false
+    }
+
     var isValid: Bool {
         !host.trimmingCharacters(in: .whitespaces).isEmpty && !account.isEmpty
+    }
+
+    /// 规范化用户输入的地址：无 scheme 时补 http://，去掉尾部斜杠。
+    /// 很多「登录失败」其实只因用户填了裸 IP（如 192.168.1.10）而 URL 无法解析。
+    var normalizedHost: String {
+        var value = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return value }
+        if !value.contains("://") { value = "http://" + value }
+        while value.hasSuffix("/") { value.removeLast() }
+        return value
     }
 
     static func load() -> NASConnection {
@@ -121,19 +211,39 @@ enum NASError: LocalizedError {
     case invalidURL
     case invalidResponse(String)
     case loginFailed(String)
+    case operationFailed(String)
     case audioStationUnavailable(String)
     case sessionExpired
     case http(Int)
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured: return "尚未配置群晖连接（地址 / 账号 / 密码）"
-        case .invalidURL: return "群晖地址无效"
-        case .invalidResponse(let m): return "群晖返回异常：\(m)"
+        case .notConfigured: return "尚未配置 NAS 连接（服务类型 / 地址 / 账号 / 密码）"
+        case .invalidURL: return "NAS 地址无效"
+        case .invalidResponse(let m): return "NAS 返回异常：\(m)"
         case .loginFailed(let m): return "登录失败：\(m)"
+        case .operationFailed(let m): return "操作失败：\(m)"
         case .audioStationUnavailable(let m): return "Audio Station 不可用：\(m)"
-        case .sessionExpired: return "群晖会话已过期，请重新连接"
-        case .http(let c): return "群晖返回 HTTP \(c)"
+        case .sessionExpired: return "NAS 会话已过期，请重新连接"
+        case .http(let c): return "NAS 返回 HTTP \(c)"
+        }
+    }
+
+    /// DSM 官方《Login Web API》错误码 + 常见业务码 → 中文友好说明。
+    /// 关键：402 是「权限被拒绝」，常见于 Audio Station 私有接口未授权，绝不能笼统报成「登录失败」。
+    static func dsmHint(_ code: Int) -> String {
+        switch code {
+        case 400: return "账号或密码错误（400）"
+        case 401: return "账号已被禁用（401）"
+        case 402: return "权限被拒绝（402）：该账号无权访问此接口。若是 Audio Station，请在 DSM 中授予该账号套件权限，或在「NAS 连接」里改用 WebDAV + File Station / OpenSubsonic 通用协议。"
+        case 403: return "需要两步验证（403）：请在 DSM 中为账号生成应用程序密码 / 设备令牌，或临时关闭两步验证。"
+        case 404: return "两步验证码不正确（404）"
+        case 406: return "该账号被强制要求启用两步验证（406）"
+        case 407: return "IP 被封锁（407）：请检查 DSM 自动封锁 / 防火墙设置。"
+        case 408: return "密码已过期，需在 DSM 中修改（408）"
+        case 409, 410: return "密码过期或必须修改（\(code)）"
+        case 105, 106, 119: return "会话已过期，请重新连接"
+        default: return "DSM 错误码 \(code)"
         }
     }
 }
@@ -141,9 +251,9 @@ enum NASError: LocalizedError {
 // MARK: - 播放地址解析结果
 struct NASPlayback {
     let url: URL
-    /// 透传给 AVURLAsset 的鉴权头（WebDAV Basic Auth / Audio Station Cookie）
+    /// 透传给 AVURLAsset 的鉴权头（WebDAV Basic Auth / 飞牛 Bearer / Audio Station Cookie）
     let headers: [String: String]
     let channel: NASActiveChannel
-    /// 该地址是否依赖短时会话（_sid 会过期，失败时应重新解析而不是复用）
+    /// 该地址是否依赖短时会话（token / _sid 会过期，失败时应重新解析而不是复用）
     let sessionScoped: Bool
 }

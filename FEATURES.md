@@ -2,12 +2,16 @@
 
 > 基于开源项目（MIT）重构，最低运行系统 **iOS 16.0**。以下为当前工程实际具备的能力。
 
-## 一、群晖 NAS
+## 一、NAS 连接（群晖 / 飞牛 / 通用协议）
 
-1. 三通道连接：**Audio Station**（音乐库 / 封面 / 歌词，默认优先）、**WebDAV + File Station**、**自动**选择。
-2. DSM 账号登录、`SYNO.API.Auth` 会话（`_sid`）、目录浏览与曲目换链播放。
-3. NAS 曲目映射为统一 `Song` 模型，复用全部播放 UI、队列与收藏，不改动音源穷举分支。
-4. 局域网访问：Local Network 权限说明、Bonjour 服务发现、全局网络状态提示。
+1. **三种服务类型**（「我的 → NAS 连接」切换）：
+   - 群晖 DSM：三通道 **Audio Station**（音乐库 / 封面 / 歌词）/ **WebDAV + File Station**（官方 API）/ **自动**探测降级。
+   - 飞牛 NAS 原生音乐：`/music/api/v1` 网关，SHA256 登录 + token，曲库 / 封面 / 流播放（非公开接口，防御式字段解析）。
+   - OpenSubsonic / Subsonic：标准 `u/t/s/v/c/f` 认证（MD5 token，可切明文），`ping / search3 / getArtists / getAlbum / stream / getCoverArt`；兼容飞牛「音桥」、Navidrome、Airsonic 等。
+2. **402 修复**：登录接口错误与业务接口错误分离，DSM 官方错误码中文映射；私有接口 `402` 给出「权限被拒绝 → 改用 WebDAV / OpenSubsonic」建议。
+3. 地址容错：裸 IP 自动补 `http://`、去尾部斜杠；会话型直链（token / `_sid`）切歌重新解析。
+4. NAS 曲目映射为统一 `Song` 模型（`Song.nasItem`），复用全部播放 UI、队列与收藏，不改动音源穷举分支；鉴权头经 `AVURLAssetHTTPHeaderFieldsKey` 透传。
+5. 局域网访问：Local Network 权限说明、Bonjour 服务发现、全局网络状态提示。
 
 ## 二、第三方音源
 

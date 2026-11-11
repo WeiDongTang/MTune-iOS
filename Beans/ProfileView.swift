@@ -138,8 +138,6 @@ struct ProfileView: View {
 
     /// 统一账号登录面板（网易云 + QQ 音乐整合）
     @State private var showAccountHub = false
-    /// 设置页（外观 + 歌词翻译等）
-    @State private var showSettings = false
     /// 只在开发者设备的“我的”页面底部显示。
     @State private var showDeveloperTools = false
     @State private var themeRevealSnapshot: UIImage?
@@ -330,52 +328,7 @@ struct ProfileView: View {
         return (image, windowFrame.size)
     }
 
-    /// Delay presentation by one main-queue turn so the active profile tab
-    /// finishes its update before the settings controller is created.
-    private func openSettings() {
-        guard !showSettings else { return }
-        BeansHaptics.tap()
-        CrashReporter.shared.recordEvent("点击设置入口")
-        homeRenderingPaused = true
-        DispatchQueue.main.async {
-            CrashReporter.shared.beginContext("settings")
-            CrashReporter.shared.recordEvent("使用全屏设置容器")
-            showSettings = true
-        }
-    }
-
-    private func settingsScreen(_ screen: SettingsView) -> some View {
-        screen
-            .environmentObject(theme)
-            .environmentObject(player)
-            .environmentObject(auth)
-            .onDisappear {
-                CrashReporter.shared.endContext("settings")
-            }
-    }
-
-    private var profileSettingsButton: some View {
-        Button {
-            openSettings()
-        } label: {
-            Image(systemName: isNativeClean ? "gearshape" : "gearshape.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Color.beansLabel)
-                .frame(width: 44, height: 44)
-                .background {
-                    BeansGlass(shape: Circle(), forceLiquid: true)
-                }
-                .clipShape(Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(GlassPressButtonStyle())
-        .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
-        .zIndex(10)
-        .accessibilityLabel("设置")
-    }
-
-    /// 顶部标题 + 右上角设置齿轮
+    /// 顶部标题 + 主题切换（设置功能已全部平铺到本页面）
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 6) {
@@ -384,10 +337,7 @@ struct ProfileView: View {
                     .foregroundStyle(Color.beansLabel)
             }
             Spacer()
-            HStack(spacing: 10) {
-                profileThemeToggleButton
-                profileSettingsButton
-            }
+            profileThemeToggleButton
         }
         .padding(.top, 8)
     }
@@ -400,7 +350,6 @@ struct ProfileView: View {
                     .foregroundStyle(Color.beansLabel)
                 Spacer(minLength: 12)
                 profileThemeToggleButton
-                profileSettingsButton
             }
             Rectangle()
                 .fill(Color.beansLabel.opacity(0.10))
@@ -429,6 +378,12 @@ struct ProfileView: View {
                         header
                     }
                     customAvatarCard
+                    featuresGrid
+                    // 设置功能全部平铺：不再有右上角齿轮与二级设置页
+                    SettingsView(inlinePresentation: true)
+                        .environmentObject(theme)
+                        .environmentObject(player)
+                        .environmentObject(auth)
                     profileVersionFooter
                     if BeansDeveloperAccess.isAuthorized {
                         developerToolsCard
@@ -499,11 +454,6 @@ struct ProfileView: View {
             AvatarMediaPicker { selection in
                 profileNameBackgroundStore.save(data: selection.data, fileExtension: selection.fileExtension)
             }
-        }
-        .sheet(isPresented: $showSettings) {
-            settingsScreen(SettingsView(onClose: { showSettings = false }))
-                .modifier(BeansSheetModifier(detents: [.fraction(0.62), .large], dragIndicator: true))
-                .modifier(SettingsLiquidSheetPresentation())
         }
         .sheet(isPresented: $showDeveloperTools) {
             DeveloperToolsView()
@@ -1523,10 +1473,12 @@ struct AccountHubSheet: View {
     }
 }
 
-// MARK: - 设置页（外观 + 歌词翻译，从「我的」右上角齿轮进入）
+// MARK: - 设置页（全部平铺到「我的」页面；inlinePresentation=true 时作为内联分区）
 
 struct SettingsView: View {
     var onClose: (() -> Void)? = nil
+    /// true = 内联进「我的」页滚动列表（不套背景/ScrollView，不写全局渲染暂停标记）
+    var inlinePresentation = false
     @State private var showNASSettings = false
     @EnvironmentObject private var theme: ThemeStore
     @EnvironmentObject private var player: PlayerManager
@@ -1945,26 +1897,16 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ZStack {
-            // Settings is presented over the home screen. Sample the same
-            // wallpaper/backdrop as the home cards so its clear glass does not
-            // turn into a milky white surface at either sheet detent.
-            GlassBackdrop(
-                customColor: theme.customBackground,
-                homeMode: true,
-                includeDynamicWallpaper: true
-            )
-            SettingsCompactGlassSurface()
-            if settingsContentReady {
-                settingsScrollContent
+        Group {
+            if inlinePresentation {
+                inlineSettingsContent
             } else {
-                ProgressView()
-                    .tint(Color.beansAmber)
-                    .controlSize(.regular)
+                fullScreenSettingsContent
             }
         }
         .environment(\.beansSettingsPerformanceMode, false)
-        .preferredColorScheme(themeMode.colorScheme)
+        // 内联时不得覆盖整页配色方案，也不得暂停高刷（「我的」页常驻）
+        .preferredColorScheme(inlinePresentation ? nil : themeMode.colorScheme)
         .onAppear {
             wallpaperAppearanceTarget = colorScheme == .dark ? .dark : .light
             if defersSettingsContentForCompatibility {
@@ -1979,7 +1921,7 @@ struct SettingsView: View {
                 settingsContentReady = true
             }
             if #unavailable(iOS 26) {
-                HighRefreshKeeper.shared.suspendTemporarily()
+                if !inlinePresentation { HighRefreshKeeper.shared.suspendTemporarily() }
             }
         }
         .sheet(isPresented: $showWallpaperPicker) {
@@ -2091,9 +2033,10 @@ struct SettingsView: View {
             Button("取消", role: .cancel) {}
         }
         .onAppear {
-            homeRenderingPaused = true
+            if !inlinePresentation { homeRenderingPaused = true }
         }
         .onDisappear {
+            if inlinePresentation { return }
             homeRenderingPaused = false
             onClose?()
             if #unavailable(iOS 26) {
@@ -2102,28 +2045,67 @@ struct SettingsView: View {
         }
     }
 
+    /// 独立呈现时的完整背景 + 滚动容器（保留兼容旧调用）
+    private var fullScreenSettingsContent: some View {
+        ZStack {
+            GlassBackdrop(
+                customColor: theme.customBackground,
+                homeMode: true,
+                includeDynamicWallpaper: true
+            )
+            SettingsCompactGlassSurface()
+            if settingsContentReady {
+                settingsScrollContent
+            } else {
+                ProgressView()
+                    .tint(Color.beansAmber)
+                    .controlSize(.regular)
+            }
+        }
+    }
+
+    /// 「全部平铺」：设置分区直接内联到「我的」页的滚动列表，
+    /// 由外层提供滚动与左右留白，避免嵌套 ScrollView 与重复背景。
+    @ViewBuilder
+    private var inlineSettingsContent: some View {
+        if settingsContentReady {
+            settingsSections(inline: true)
+        } else {
+            ProgressView()
+                .tint(Color.beansAmber)
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+        }
+    }
+
     private var settingsScrollContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                AnyView(settingsSearchField)
-                AnyView(coreSettingsGroup)
-                AnyView(dynamicWallpaperSettingsGroup)
-                AnyView(playbackSettingsGroup)
-                AnyView(utilitySettingsGroup)
-                if !hasSettingsSearchResults {
-                    Text("没有找到相关设置")
-                        .font(BeansFont.appFont(14))
-                        .foregroundStyle(Color.beansComment)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 32)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 40)
-            .beansAdaptiveContentWidth()
+            settingsSections(inline: false)
         }
         .beansScrollIndicatorsHidden()
+    }
+
+    /// 设置分区集合。inline=true 时铺进「我的」页（外层已提供滚动与左右留白）
+    private func settingsSections(inline: Bool) -> some View {
+        VStack(alignment: .leading, spacing: inline ? 14 : 20) {
+            AnyView(settingsSearchField)
+            AnyView(coreSettingsGroup)
+            AnyView(dynamicWallpaperSettingsGroup)
+            AnyView(playbackSettingsGroup)
+            AnyView(utilitySettingsGroup)
+            if !hasSettingsSearchResults {
+                Text("没有找到相关设置")
+                    .font(BeansFont.appFont(14))
+                    .foregroundStyle(Color.beansComment)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 32)
+            }
+        }
+        .padding(.horizontal, inline ? 0 : 16)
+        .padding(.top, inline ? 2 : 14)
+        .padding(.bottom, inline ? 6 : 40)
+        .beansAdaptiveContentWidth()
     }
 
     private func closeSettings() {
@@ -2172,7 +2154,7 @@ struct SettingsView: View {
         settingsMatches("动态壁纸 Fractal Clouds Ink Smoke Liquid Chrome Neuro Noise Simplex Noise Metaballs Water Star Nest Dot Orbit Dots Grain Gradient 分形云层 墨水扩散 液态金属 神经噪声 单纯形噪声 融合球 水面 星云 圆点 点阵 颗粒渐变")
     }
     private var showPlatformSettings: Bool { settingsMatches("平台 显示 网易云 QQ 酷狗") }
-    private var showAudioSettings: Bool { settingsMatches("音源 音质 网络 Wi-Fi 蜂窝 导入 群晖 NAS 服务器") }
+    private var showAudioSettings: Bool { settingsMatches("音源 音质 网络 Wi-Fi 蜂窝 导入 群晖 飞牛 NAS 连接 OpenSubsonic 服务器") }
     private var showPlaybackSettings: Bool { settingsMatches("播放 触感 锁屏 灵动岛 收藏") }
     private var showEqualizerSettings: Bool { settingsMatches("均衡器 音效") }
     private var showBackupSettings: Bool { settingsMatches("备份 恢复 导出 导入 缓存") }
@@ -2412,7 +2394,7 @@ struct SettingsView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "server.rack")
-                            Text("群晖 NAS 连接与曲库")
+                            Text("NAS 连接")
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 11, weight: .semibold))

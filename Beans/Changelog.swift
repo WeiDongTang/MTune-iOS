@@ -75,6 +75,23 @@ enum ChangelogStore {
 
     static let logs: [VersionLog] = [
         VersionLog(
+            id: "3.1.0",
+            version: "3.1.0",
+            title: "NasTune",
+            features: [
+                "新增飞牛 NAS 原生音乐接入与 OpenSubsonic / Subsonic 通用协议",
+                "「NAS 连接」支持群晖 / 飞牛 / 通用协议三种服务类型切换",
+                "全新现代简约扁平化 App 图标（音符 + 声波）",
+                "「我的」页平铺全部设置项，取消右上角设置图标",
+                "新增《自建后端开发指南》：接口契约与云控参数全表"
+            ],
+            fixes: [
+                "修复群晖 Audio Station 402 被误报为「登录失败」，给出权限说明与降级建议",
+                "修复从「我的」切换到搜索页时整页上下抖动",
+                "NAS 地址支持裸 IP（自动补 http://）"
+            ]
+        ),
+        VersionLog(
             id: "3.0.0",
             version: "3.0.0",
             title: "NasTune",

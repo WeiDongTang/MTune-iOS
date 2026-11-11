@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 群晖曲库主视图（作为 sheet / NavigationStack 页面呈现）
+// MARK: - NAS 曲库主视图（作为 sheet / NavigationStack 页面呈现）
 struct NASView: View {
     @EnvironmentObject private var player: PlayerManager
     @StateObject private var nas = NASService.shared
@@ -30,7 +30,7 @@ struct NASView: View {
                     libraryList
                 }
             }
-            .navigationTitle("群晖 NAS")
+            .navigationTitle("NAS 曲库")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "搜索曲库")
             .toolbar {
@@ -50,7 +50,7 @@ struct NASView: View {
                         Button { showSettings = true } label: {
                             Image(systemName: "gearshape")
                         }
-                        .accessibilityLabel("群晖连接设置")
+                        .accessibilityLabel("NAS 连接设置")
                     }
                 }
             }
@@ -69,9 +69,9 @@ struct NASView: View {
         VStack(spacing: 18) {
             Image(systemName: "externaldrive.badge.plus")
                 .font(.system(size: 52)).foregroundStyle(.secondary)
-            Text("连接你的群晖 NAS")
+            Text("连接你的 NAS")
                 .font(.title3.bold())
-            Text("支持 Audio Station 与 WebDAV + File Station 两种通道，可随时切换。")
+            Text("支持群晖、飞牛 NAS，以及 OpenSubsonic / Subsonic 通用协议（含飞牛音桥、Navidrome 等）。")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).padding(.horizontal, 32)
             Button {
@@ -89,7 +89,7 @@ struct NASView: View {
         VStack(spacing: 16) {
             if nas.isLoading {
                 ProgressView()
-                Text("正在连接群晖并扫描曲库…").font(.subheadline).foregroundStyle(.secondary)
+                Text("正在连接 NAS 并扫描曲库…").font(.subheadline).foregroundStyle(.secondary)
             } else {
                 Image(systemName: "music.note.list")
                     .font(.system(size: 48)).foregroundStyle(.secondary)
@@ -98,7 +98,7 @@ struct NASView: View {
                     Text(err).font(.footnote).foregroundStyle(.red)
                         .multilineTextAlignment(.center).padding(.horizontal, 28)
                 } else {
-                    Text("点右上角刷新重新扫描，或检查连接设置与通道。")
+                    Text("点右上角刷新重新扫描，或检查「NAS 连接」设置与服务类型。")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).padding(.horizontal, 28)
                 }
@@ -169,6 +169,15 @@ private struct NASRow: View {
     let item: NASItem
     let onTap: () -> Void
 
+    private var badge: String? {
+        switch item.kind {
+        case .audioStation: return "AS"
+        case .feiniu: return "FN"
+        case .subsonic: return "SS"
+        case .file: return nil
+        }
+    }
+
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
@@ -183,8 +192,8 @@ private struct NASRow: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if case .audioStation = item.kind {
-                    Text("AS").font(.caption2.bold())
+                if let badge {
+                    Text(badge).font(.caption2.bold())
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5).padding(.vertical, 2)
                         .background(.quaternary, in: Capsule())
@@ -197,24 +206,45 @@ private struct NASRow: View {
     }
 }
 
-// MARK: - 连接设置
+// MARK: - NAS 连接设置（v3.1：三种服务类型）
 struct NASSettingsView: View {
     @StateObject private var nas = NASService.shared
     @Environment(\.dismiss) private var dismiss
 
+    @State private var provider: NASProvider = .synology
     @State private var host = ""
     @State private var account = ""
     @State private var password = ""
     @State private var webDAVPort = "5006"
     @State private var musicRoot = "/music"
     @State private var channel: NASChannel = .auto
+    @State private var feiniuPort = "5666"
+    @State private var subsonicBasePath = "/rest"
+    @State private var subsonicPlaintextPassword = false
+    @State private var useHTTPSForWebDAV = true
     @State private var testing = false
 
     var body: some View {
         NavigationStack {
             Form {
+                // 服务类型
                 Section {
-                    TextField("https://nas.example.com:5001", text: $host)
+                    Picker("服务类型", selection: $provider) {
+                        ForEach(NASProvider.allCases) { p in
+                            Text(p.title).tag(p)
+                        }
+                    }
+                    Text(provider.detail)
+                        .font(.caption).foregroundStyle(.secondary)
+                } header: {
+                    Text("NAS 服务类型")
+                } footer: {
+                    Text("群晖 DSM 私有接口在部分版本会返回 402（权限被拒绝）。若登录正常却无法列库，请改用 WebDAV 通道或 OpenSubsonic 通用协议。")
+                }
+
+                // 通用连接信息
+                Section {
+                    TextField(provider.hostPlaceholder, text: $host)
                         .keyboardType(.URL).textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("账号", text: $account).textInputAutocapitalization(.never)
@@ -224,39 +254,58 @@ struct NASSettingsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("DSM 连接")
+                    Text("连接地址与账号")
                 } footer: {
-                    Text("建议使用 HTTPS。访问局域网 NAS 时，iOS 首次会弹出「本地网络」权限请求。")
+                    Text(connectionHint)
                 }
 
-                Section {
-                    Picker("播放通道", selection: $channel) {
-                        ForEach(NASChannel.allCases) { ch in
-                            Text(ch.title).tag(ch)
+                // 群晖专属
+                if provider == .synology {
+                    Section {
+                        Picker("播放通道", selection: $channel) {
+                            ForEach(NASChannel.allCases) { ch in
+                                Text(ch.title).tag(ch)
+                            }
                         }
+                        Text(channel.detail)
+                            .font(.caption).foregroundStyle(.secondary)
+                    } header: {
+                        Text("群晖播放通道")
                     }
-                    Text(channel.detail)
-                        .font(.caption).foregroundStyle(.secondary)
-                } header: {
-                    Text("通道")
+                    Section {
+                        TextField("WebDAV 端口", text: $webDAVPort).keyboardType(.numberPad)
+                        TextField("音乐根目录", text: $musicRoot)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Toggle("WebDAV 使用 HTTPS", isOn: $useHTTPSForWebDAV)
+                    } header: {
+                        Text("WebDAV / File Station（此通道或自动降级时使用）")
+                    } footer: {
+                        Text("Audio Station 通道无需这些参数；音乐根目录填共享文件夹内的绝对路径，如 /music。")
+                    }
                 }
 
-                Section {
-                    TextField("WebDAV 端口", text: $webDAVPort).keyboardType(.numberPad)
-                    TextField("音乐根目录", text: $musicRoot)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Toggle("WebDAV 使用 HTTPS", isOn: Binding(
-                        get: { nas.connection.useHTTPSForWebDAV },
-                        set: { newValue in
-                            var c = nas.connection
-                            c.useHTTPSForWebDAV = newValue
-                            nas.connection = c
-                            c.save()
-                        }))
-                } header: {
-                    Text("WebDAV / File Station（此通道或自动降级时使用）")
-                } footer: {
-                    Text("Audio Station 通道无需这些参数；音乐根目录填共享文件夹内的绝对路径，如 /music。")
+                // 飞牛原生专属
+                if provider == .feiniu {
+                    Section {
+                        TextField("音乐网关端口", text: $feiniuPort).keyboardType(.numberPad)
+                    } header: {
+                        Text("飞牛音乐网关")
+                    } footer: {
+                        Text("默认 5666。飞牛原生接口为非公开接口，若连接失败请改用下方的 OpenSubsonic 通用协议（在飞牛上部署「音桥」后即可使用）。")
+                    }
+                }
+
+                // OpenSubsonic 专属
+                if provider == .subsonic {
+                    Section {
+                        TextField("接口路径", text: $subsonicBasePath)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Toggle("使用明文密码认证", isOn: $subsonicPlaintextPassword)
+                    } header: {
+                        Text("OpenSubsonic / Subsonic")
+                    } footer: {
+                        Text("接口路径通常为 /rest。默认用 MD5(password+salt) token 认证（更安全）；仅当服务端不支持时才开启明文密码，且务必配合 HTTPS 或可信局域网。")
+                    }
                 }
 
                 if let err = nas.lastError {
@@ -269,11 +318,11 @@ struct NASSettingsView: View {
                     Button(role: .destructive) {
                         nas.clear()
                         host = ""; account = ""; password = ""
-                        channel = .auto
+                        provider = .synology; channel = .auto
                     } label: { Text("断开并清除凭据") }
                 }
             }
-            .navigationTitle("群晖连接")
+            .navigationTitle("NAS 连接")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -292,20 +341,45 @@ struct NASSettingsView: View {
         }
     }
 
+    private var connectionHint: String {
+        switch provider {
+        case .synology:
+            return "填 DSM 地址（含端口，如 :5001）。建议使用 HTTPS。访问局域网 NAS 时，iOS 首次会弹出「本地网络」权限请求。"
+        case .feiniu:
+            return "填飞牛 NAS 地址（可不带端口，端口在下方单独设置）。需已安装并登录过飞牛「音乐」应用。"
+        case .subsonic:
+            return "填 Subsonic 服务地址（含端口，如音桥默认 :14040）。账号密码为 Subsonic 服务端配置，不一定等于 NAS 系统账号。"
+        }
+    }
+
     private func load() {
         let c = nas.connection
+        provider = c.provider
         host = c.host
         account = c.account
         webDAVPort = String(c.webDAVPort)
         musicRoot = c.musicRoot
         channel = c.channel
+        feiniuPort = String(c.feiniuPort)
+        subsonicBasePath = c.subsonicBasePath
+        subsonicPlaintextPassword = c.subsonicPlaintextPassword
+        useHTTPSForWebDAV = c.useHTTPSForWebDAV
     }
 
     private func save() {
         testing = true
-        let port = Int(webDAVPort) ?? 5006
-        nas.save(host: host, account: account, password: password,
-                 webDAVPort: port, musicRoot: musicRoot, channel: channel)
+        var c = nas.connection
+        c.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.account = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.webDAVPort = Int(webDAVPort) ?? 5006
+        c.musicRoot = musicRoot.isEmpty ? "/music" : musicRoot
+        c.channel = channel
+        c.useHTTPSForWebDAV = useHTTPSForWebDAV
+        c.provider = provider
+        c.feiniuPort = Int(feiniuPort) ?? 5666
+        c.subsonicBasePath = subsonicBasePath.isEmpty ? "/rest" : subsonicBasePath
+        c.subsonicPlaintextPassword = subsonicPlaintextPassword
+        nas.save(connection: c, password: password)
         Task {
             await nas.connect()
             await MainActor.run {
@@ -318,7 +392,7 @@ struct NASSettingsView: View {
 
 // MARK: - NASItem → Song 映射
 extension NASItem {
-    /// 复用 Beans 的 Song 模型，让群晖曲目走完整的播放页 / mini 条 / 队列 / CarPlay / 锁屏。
+    /// 复用 Beans 的 Song 模型，让 NAS 曲目走完整的播放页 / mini 条 / 队列 / CarPlay / 锁屏。
     /// 不加 SongSource case：source 借用 .netease，靠 nasItem 字段在 loadCurrent 里拦截。
     func asSong() -> Song {
         Song(id: stableSongID,
