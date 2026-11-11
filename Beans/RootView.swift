@@ -361,14 +361,9 @@ struct RootView: View {
                 playerPresentation
             }
         }
-        .animation(
-            rootLayoutSettled ? .spring(response: 0.4, dampingFraction: 0.86) : nil,
-            value: player.currentSong?.id
-        )
-        .animation(
-            rootLayoutSettled ? .easeInOut(duration: 0.22) : nil,
-            value: selection
-        )
+        // 首屏布局未稳定时不启用会改变整体布局的隐式动画（避免上下抖动）
+        .animation(nil, value: player.currentSong?.id)
+        .animation(nil, value: selection)
         .overlay(alignment: .bottom) {
             ToastView(center: ToastCenter.shared)
         }
@@ -1772,7 +1767,7 @@ private struct UpdatePromptOverlay: View {
                         Text("发现新版本")
                             .font(BeansFont.appFont(20, .bold))
                             .foregroundStyle(Color.beansLabel)
-                        Text("Beans Music \(info.version)")
+                        Text("NasTune \(info.version)")
                             .font(BeansFont.appFont(13, .semibold))
                             .foregroundStyle(Color.beansAmber)
                     }
@@ -1981,7 +1976,7 @@ private struct RemoteAnnouncementOverlay: View {
                 HStack(spacing: 10) {
                     Image(systemName: "megaphone.fill")
                         .foregroundStyle(Color.beansAmber)
-                    Text("Beans Music 公告")
+                    Text("NasTune 公告")
                         .font(BeansFont.appFont(19, .bold))
                         .foregroundStyle(Color.beansLabel)
                     Spacer()

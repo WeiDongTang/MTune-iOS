@@ -159,17 +159,10 @@ struct ProfileView: View {
     @State private var updateShareFile: ShareFileItem?
     @State private var updateShareFileURL: URL?
     @State private var didRefreshProfileAccount = false
-    @State private var donationExpanded = false
-    @State private var remoteDonors: [Donor] = []
-    @State private var loadingRemoteDonors = false
-    @State private var showWeChatOpenError = false
     @State private var showFeedback = false
     @State private var showAvatarPicker = false
     @State private var showProfileNameBackgroundPicker = false
-    @State private var easterEggStep = 0
-    @State private var easterEggPrompt = "点我有惊喜"
     @AppStorage("beans.profile.customNickname") private var customNickname = ""
-    @AppStorage("beans.profile.hideDonation") private var hideDonation = false
     @ObservedObject private var feedbackHistory = FeedbackHistoryStore.shared
     @ObservedObject private var avatarStore = BeansAvatarStore.shared
     @ObservedObject private var profileNameBackgroundStore = BeansProfileNameBackgroundStore.shared
@@ -219,7 +212,7 @@ struct ProfileView: View {
 
     private var appVersionText: String {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2"
-        return "Beans Music · \(ver)"
+        return "NasTune · \(ver)"
     }
 
     /// 登录状态的合并提示（展示各平台真实昵称）
@@ -436,11 +429,6 @@ struct ProfileView: View {
                         header
                     }
                     customAvatarCard
-                    communityCard
-                    if !hideDonation {
-                        donationCard
-                    }
-                    easterEggCard
                     profileVersionFooter
                     if BeansDeveloperAccess.isAuthorized {
                         developerToolsCard
@@ -488,11 +476,6 @@ struct ProfileView: View {
         // The avatar-presented profile is its own sheet, so its content must
         // receive the selected color scheme instead of only the backdrop.
         .preferredColorScheme(themeMode.colorScheme)
-        .alert("无法打开微信", isPresented: $showWeChatOpenError) {
-            Button("知道了", role: .cancel) {}
-        } message: {
-            Text("请使用微信扫描上方二维码完成赞助。")
-        }
         .sheet(isPresented: $showHistory) {
             HistoryView()
                 .environmentObject(player)
@@ -775,44 +758,6 @@ struct ProfileView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var easterEggCard: some View {
-        Button {
-            BeansHaptics.tap()
-            switch easterEggStep {
-            case 0:
-                easterEggStep = 1
-                easterEggPrompt = ["再点一下", "求你了，再点一下", "哥哥我要来了"].randomElement() ?? "再点一下"
-            case 1:
-                easterEggStep = 2
-                easterEggPrompt = ["最后一下！！", "马上出来了！！", "啊啊我要来了"].randomElement() ?? "最后一下！！"
-            default:
-                NotificationCenter.default.post(name: .beansEasterEggRequested, object: nil)
-                easterEggStep = 0
-                easterEggPrompt = "点我有惊喜"
-            }
-        } label: {
-            HStack(spacing: 11) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.beansAmber)
-                    .frame(width: 28)
-                Text(easterEggPrompt)
-                    .font(BeansFont.appFont(14, .semibold))
-                    .foregroundStyle(Color.beansLabel)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.beansComment.opacity(0.65))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
-            .background {
-                BeansGlass(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .buttonStyle(GlassPressButtonStyle(scale: 0.98))
-    }
 
     private var userCard: some View {
         VStack(spacing: 16) {
@@ -1082,37 +1027,6 @@ struct ProfileView: View {
         .beansCardShadow(radius: 9, y: 3)
     }
 
-    /// 我的页底部交流群入口
-    private var communityCard: some View {
-        Button {
-            BeansHaptics.tap()
-            if let url = URL(string: "https://t.me/+k8oYhsIU4sgzOTM1") {
-                UIApplication.shared.open(url)
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Color.beansHighlight)
-                    .frame(width: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("交流群")
-                            .font(BeansFont.appFont(14, .semibold))
-                            .foregroundStyle(Color.beansLabel)
-                    }
-                Spacer()
-                Image(systemName: "arrow.up.forward.app")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.beansComment)
-            }
-            .padding(16)
-            .background {
-                BeansGlass(shape: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            }
-        }
-        .buttonStyle(GlassPressButtonStyle(scale: 0.98))
-        .beansCardShadow(radius: 9, y: 3)
-    }
 
     private var profileVersionFooter: some View {
         Text(appVersionText)
@@ -1192,227 +1106,6 @@ struct ProfileView: View {
         .beansCardShadow(radius: 9, y: 3)
     }
 
-    /// 我的页底部赞助入口与赞助排行榜
-    private var donationCard: some View {
-        VStack(alignment: .leading, spacing: donationExpanded ? 14 : 0) {
-            Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                    donationExpanded.toggle()
-                }
-                if donationExpanded {
-                    Task { await refreshRemoteDonorsIfNeeded() }
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "heart.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color.beansHighlight)
-                        .frame(width: 28)
-                    Text("自愿赞助")
-                        .font(BeansFont.appFont(14, .semibold))
-                        .foregroundStyle(Color.beansLabel)
-                    Spacer()
-                    Image(systemName: donationExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.beansComment)
-                }
-                .padding(16)
-            }
-            .buttonStyle(.plain)
-
-            if donationExpanded {
-                VStack(alignment: .leading, spacing: 14) {
-                Image(colorScheme == .dark ? "DonationQRDark" : "DonationQR")
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: 172)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.beansComment.opacity(0.14), lineWidth: 0.8)
-                }
-
-                Text("感谢你愿意为 Beans 的持续完善添一份力。无论金额多少，这份支持都会被认真记下。")
-                    .font(BeansFont.appFont(12))
-                    .foregroundStyle(Color.beansSecondary)
-                    .lineSpacing(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button {
-                    openWeChatPayment()
-                } label: {
-                    Label("打开微信", systemImage: "arrow.up.forward.app")
-                        .font(BeansFont.appFont(13, .semibold))
-                        .foregroundStyle(Color.beansAmber)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(Color.beansAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(GlassPressButtonStyle(scale: 0.98))
-
-                VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("赞助人员")
-                        .font(BeansFont.appFont(15, .semibold))
-                        .foregroundStyle(Color.beansLabel)
-                    Spacer()
-                    Text(loadingRemoteDonors ? "同步中" : "按金额排序")
-                        .font(BeansFont.appFont(11))
-                        .foregroundStyle(Color.beansComment)
-                }
-
-                ForEach(displayedDonors.indices, id: \.self) { index in
-                    let donor = displayedDonors[index]
-                    HStack(spacing: 10) {
-                        Text(index < 3 ? ["1", "2", "3"][index] : "\(index + 1)")
-                            .font(BeansFont.appFont(index < 3 ? 14 : 13, .bold))
-                            .foregroundStyle(sponsorRankColor(for: index))
-                            .frame(width: 28, height: 28)
-                            .background {
-                                Circle()
-                                    .fill(sponsorRankColor(for: index).opacity(index < 3 ? 0.18 : 0.08))
-                                if index == 0 {
-                                    Image(systemName: "crown.fill")
-                                        .font(.system(size: 8, weight: .bold))
-                                        .foregroundStyle(Color.beansAmber.opacity(0.82))
-                                        .offset(y: -16)
-                                }
-                            }
-                        Text(donor.name)
-                            .font(BeansFont.appFont(13, .medium))
-                            .foregroundStyle(Color.beansLabel)
-                        Spacer()
-                        Text(String(format: "¥ %.2f", donor.amount))
-                            .font(BeansFont.appFont(13, .semibold))
-                            .foregroundStyle(index < 3 ? sponsorRankColor(for: index) : Color.beansLabel)
-                    }
-                    .padding(.horizontal, index < 3 ? 11 : 8)
-                    .padding(.vertical, index < 3 ? 9 : 6)
-                    .background {
-                        if index < 3 {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            sponsorRankColor(for: index).opacity(0.16),
-                                            sponsorRankColor(for: index).opacity(0.035)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(sponsorRankColor(for: index).opacity(0.28), lineWidth: 0.8)
-                                }
-                                .shadow(color: sponsorRankColor(for: index).opacity(0.22), radius: 12, y: 4)
-                        }
-                    }
-                    .overlay {
-                        if index < 3 {
-                            SponsorRankHighlight(color: sponsorRankColor(for: index), rank: index)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                    }
-                    if index < displayedDonors.count - 1 {
-                        Divider().overlay(Color.beansComment.opacity(0.12))
-                    }
-                }
-                }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
-            }
-        }
-        .background { BeansGlass(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)) }
-        .beansCardShadow(radius: 9, y: 3)
-    }
-
-    private func sponsorRankColor(for index: Int) -> Color {
-        switch index {
-        case 0: return Color(red: 1.0, green: 0.72, blue: 0.22)
-        case 1: return Color(red: 0.72, green: 0.82, blue: 0.94)
-        case 2: return Color(red: 0.84, green: 0.50, blue: 0.30)
-        default: return Color.beansComment
-        }
-    }
-
-    private func openWeChatPayment() {
-        guard let paymentURL = URL(string: "wxp://f2f03Cvy7dWnLLRbIhQJqY-MxVACiIS4JBNSui8VmUk3_Qg") else {
-            showWeChatOpenError = true
-            return
-        }
-
-        UIApplication.shared.open(paymentURL, options: [:]) { opened in
-            guard !opened, let weChatURL = URL(string: "weixin://") else { return }
-            UIApplication.shared.open(weChatURL, options: [:]) { openedWeChat in
-                if !openedWeChat {
-                    showWeChatOpenError = true
-                }
-            }
-        }
-    }
-
-    private var displayedDonors: [Donor] {
-        remoteDonors.isEmpty ? Self.donors : remoteDonors
-    }
-
-    @MainActor
-    private func refreshRemoteDonorsIfNeeded() async {
-        guard !loadingRemoteDonors else { return }
-        loadingRemoteDonors = true
-        defer { loadingRemoteDonors = false }
-        guard let url = URL(string: "http://189.24.78.193/beans/sponsors.json") else { return }
-        do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 8
-            request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
-            let payload = try JSONDecoder().decode(RemoteSponsorPayload.self, from: data)
-            guard payload.enabled else {
-                remoteDonors = []
-                return
-            }
-            let donors = payload.items
-                .filter { $0.visible != false && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                .sorted { lhs, rhs in
-                    if lhs.sort != rhs.sort { return lhs.sort < rhs.sort }
-                    return lhs.amount > rhs.amount
-                }
-                .map { Donor(name: $0.name, amount: $0.amount) }
-            if !donors.isEmpty {
-                remoteDonors = donors
-            }
-        } catch {
-            // 网络失败时继续显示内置赞助名单，不打断用户浏览。
-        }
-    }
-
-    private struct Donor {
-        let name: String
-        let amount: Double
-    }
-
-    private struct RemoteSponsorPayload: Decodable {
-        let enabled: Bool
-        let items: [RemoteSponsorItem]
-    }
-
-    private struct RemoteSponsorItem: Decodable {
-        let name: String
-        let amount: Double
-        let sort: Int
-        let visible: Bool?
-    }
-
-    private static let donors: [Donor] = [
-        Donor(name: "WeChat", amount: 26.66),
-        Donor(name: "Aert", amount: 8.88),
-        Donor(name: "wxx", amount: 5),
-        Donor(name: "！", amount: 3),
-    ]
 }
 
 private extension ProfileView {
@@ -1522,50 +1215,6 @@ private extension ProfileView {
     }
 }
 
-// MARK: - 交流群二维码
-
-struct CommunityQRSheet: View {
-    @EnvironmentObject private var theme: ThemeStore
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        BeansNavigationStack {
-            ZStack {
-                GlassBackdrop(customColor: theme.backgroundSyncAll ? theme.customBackground : nil)
-                VStack(spacing: 18) {
-                    Image("CommunityQR")
-                        .resizable()
-                        .interpolation(.none)
-                        .scaledToFit()
-                        .padding(12)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .strokeBorder(Color.beansComment.opacity(0.16), lineWidth: 0.8)
-                        }
-                        .padding(.horizontal, 24)
-                    Text("扫码加入交流群")
-                        .font(BeansFont.appFont(15, .semibold))
-                        .foregroundStyle(Color.beansLabel)
-                    Text("如二维码过期，可在 GitHub 或更新说明中获取最新入口")
-                        .font(BeansFont.appFont(11))
-                        .foregroundStyle(Color.beansComment)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 30)
-                }
-                .padding(.vertical, 22)
-            }
-            .navigationTitle("交流群")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        .modifier(BeansSheetModifier(detents: [.medium, .large]))
-    }
-}
 
 // MARK: - 统一账号登录面板（网易云 + QQ 音乐整合）
 
@@ -1878,6 +1527,7 @@ struct AccountHubSheet: View {
 
 struct SettingsView: View {
     var onClose: (() -> Void)? = nil
+    @State private var showNASSettings = false
     @EnvironmentObject private var theme: ThemeStore
     @EnvironmentObject private var player: PlayerManager
     @EnvironmentObject private var auth: AuthStore
@@ -1950,7 +1600,6 @@ struct SettingsView: View {
     @AppStorage("beans.homeHeaderHideRefresh") private var homeHeaderHideRefresh = true
     @AppStorage(PlatformPreferenceStore.hidePickerKey) private var hidePlatformPicker = false
     @AppStorage("beans.home.dailySongsListStyle") private var dailySongsListStyle = false
-    @AppStorage("beans.profile.hideDonation") private var hideDonation = false
     @ObservedObject private var sourceStore = UnblockSourceStore.shared
     @ObservedObject private var dynamicWallpaper = DynamicWallpaperStore.shared
     @ObservedObject private var equalizer = BeansEqualizer.shared
@@ -2376,7 +2025,7 @@ struct SettingsView: View {
             isPresented: $showExportBackup,
             document: backupDoc,
             contentType: .json,
-            defaultFilename: "Beans设置备份-\(Self.backupDateString())"
+            defaultFilename: "NasTune设置备份-\(Self.backupDateString())"
         ) { result in
             switch result {
             case .success:
@@ -2390,6 +2039,9 @@ struct SettingsView: View {
         .sheet(isPresented: $showSourceManager) {
             ThirdPartySourceManagerSheet()
                 .environmentObject(theme)
+        }
+        .sheet(isPresented: $showNASSettings) {
+            NASSettingsView()
         }
         .sheet(isPresented: $showAccountHub) {
             AccountHubSheet()
@@ -2515,12 +2167,12 @@ struct SettingsView: View {
         }
     }
 
-    private var showAppearanceSettings: Bool { settingsMatches("主题 外观 背景 壁纸 字体 底栏 颜色 赞助") }
+    private var showAppearanceSettings: Bool { settingsMatches("主题 外观 背景 壁纸 字体 底栏 颜色") }
     private var showDynamicWallpaperSettings: Bool {
         settingsMatches("动态壁纸 Fractal Clouds Ink Smoke Liquid Chrome Neuro Noise Simplex Noise Metaballs Water Star Nest Dot Orbit Dots Grain Gradient 分形云层 墨水扩散 液态金属 神经噪声 单纯形噪声 融合球 水面 星云 圆点 点阵 颗粒渐变")
     }
     private var showPlatformSettings: Bool { settingsMatches("平台 显示 网易云 QQ 酷狗") }
-    private var showAudioSettings: Bool { settingsMatches("音源 音质 网络 Wi-Fi 蜂窝 导入") }
+    private var showAudioSettings: Bool { settingsMatches("音源 音质 网络 Wi-Fi 蜂窝 导入 群晖 NAS 服务器") }
     private var showPlaybackSettings: Bool { settingsMatches("播放 触感 锁屏 灵动岛 收藏") }
     private var showEqualizerSettings: Bool { settingsMatches("均衡器 音效") }
     private var showBackupSettings: Bool { settingsMatches("备份 恢复 导出 导入 缓存") }
@@ -2745,6 +2397,23 @@ struct SettingsView: View {
                             Spacer()
                             Text("\(customSourceCount) 个")
                                 .foregroundStyle(Color.beansComment)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .font(BeansFont.appFont(13, .semibold))
+                        .foregroundStyle(Color.beansLabel)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(Color.beansComment.opacity(0.15))
+                    Button {
+                        showNASSettings = true
+                        BeansHaptics.tap()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "server.rack")
+                            Text("群晖 NAS 连接与曲库")
+                            Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 11, weight: .semibold))
                         }
@@ -3908,7 +3577,6 @@ struct SettingsView: View {
                 appearanceToggle("隐藏顶部平台列表", isOn: $hidePlatformPicker)
                 appearanceToggle("隐藏主页刷新按钮", isOn: $homeHeaderHideRefresh)
                 appearanceToggle("每日推荐使用旧版样式", isOn: $dailySongsListStyle)
-                appearanceToggle("隐藏自愿赞助", isOn: $hideDonation)
 
                 HStack {
                     Image(systemName: "textformat")
@@ -4361,7 +4029,7 @@ struct SettingsView: View {
         }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         payload["beans.backup.meta"] = [
-            "app": "Beans Music",
+            "app": "NasTune",
             "created": ISO8601DateFormatter().string(from: Date()),
             "version": version,
             "includedAccounts": includeAccounts,
@@ -5493,38 +5161,7 @@ struct AvatarMediaPicker: UIViewControllerRepresentable {
     }
 }
 
-/// 赞助排行前三名的动态边框高光，不参与交互，也不影响列表布局。
-private struct SponsorRankHighlight: View {
-    let color: Color
-    let rank: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-            GeometryReader { proxy in
-                let phase = proxy.size.width > 1
-                    ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.8) / 2.8
-                    : 0
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        AngularGradient(
-                            colors: [
-                                color.opacity(0.05),
-                                color.opacity(0.86),
-                                Color.white.opacity(rank == 0 ? 0.88 : 0.56),
-                                color.opacity(0.05)
-                            ],
-                            center: .center,
-                            angle: .degrees(phase * 360 + Double(rank * 80))
-                        ),
-                        lineWidth: rank == 0 ? 1.7 : 1.25
-                    )
-                    .shadow(color: color.opacity(rank == 0 ? 0.42 : 0.28), radius: rank == 0 ? 10 : 7)
-            }
-        }
-        .allowsHitTesting(false)
-    }
-}
 
 // MARK: - 字体文件选择器（UIDocumentPicker 包装，比 SwiftUI fileImporter 稳定：所有文件可选，系统 asCopy 复制到沙盒）
 

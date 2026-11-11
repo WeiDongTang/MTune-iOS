@@ -3,14 +3,9 @@ import UIKit
 import CryptoKit
 
 enum BeansDeveloperAccess {
-    // The authorized installation ID is stored as a digest so the raw identifier is not embedded in the app.
-    private static let authorizedIdentifierHash = "f6073926d77dd0947338f5f27f133201a484a2d2b28f68f7fbd95cb168526d36"
-
-    static var isAuthorized: Bool {
-        let data = Data(DeviceIdentity.userID.lowercased().utf8)
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        return digest == authorizedIdentifierHash
-    }
+    /// 原项目开发者后台已停用：不再对任何设备开放在线授权工具入口，
+    /// 避免后端停用后出现一堆点了没反应的按钮。
+    static var isAuthorized: Bool { false }
 }
 
 struct DeveloperToolsView: View {

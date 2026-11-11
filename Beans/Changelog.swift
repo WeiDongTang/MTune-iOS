@@ -75,6 +75,21 @@ enum ChangelogStore {
 
     static let logs: [VersionLog] = [
         VersionLog(
+            id: "3.0.0",
+            version: "3.0.0",
+            title: "NasTune",
+            features: [
+                "基于开源项目重构，最低支持 iOS 16",
+                "支持群晖 NAS（Audio Station / WebDAV / File Station）与第三方音源",
+                "支持下载、CarPlay、iPad 大屏与深色主题"
+            ],
+            fixes: [
+                "清理第三方社交入口、彩蛋与在线后端依赖",
+                "修复首页与搜索页首次打开时的周期性上下抖动"
+            ]
+        )
+    ] = [
+        VersionLog(
             id: "1.8.1",
             version: "1.8.1",
             title: "动态壁纸与听歌统计优化",

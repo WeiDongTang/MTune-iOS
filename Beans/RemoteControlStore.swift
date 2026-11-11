@@ -1,11 +1,10 @@
 import Foundation
 
-/// Beans 服务器远程配置。只应用明确接入的安全配置项，不执行云端代码。
+/// 远程配置（原项目云控已停用，保留空实现供后续自建后端接入）。
 @MainActor
 final class RemoteControlStore: ObservableObject {
     static let shared = RemoteControlStore()
 
-    private let configURL = URL(string: "http://189.24.78.193/beans/config.json")!
     private let appliedKeysKey = "beans.remoteControl.appliedKeys"
     private let originalPrefix = "beans.remoteControl.original."
     private var isLoading = false
@@ -14,26 +13,9 @@ final class RemoteControlStore: ObservableObject {
     private init() {}
 
     func refreshIfNeeded(force: Bool = false) async {
-        guard force || Date().timeIntervalSince(lastRefresh) > 120 else { return }
-        guard !isLoading else { return }
-        isLoading = true
-        defer {
-            isLoading = false
-            lastRefresh = Date()
-        }
-
-        do {
-            var request = URLRequest(url: configURL)
-            request.timeoutInterval = 8
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
-            let payload = try JSONDecoder.beansSnakeCase.decode(RemoteConfig.self, from: data)
-            apply(payload)
-        } catch {
-            BeansLogger.shared.log("远程配置同步失败：\(error.localizedDescription)", level: .debug)
-        }
+        // 原项目云控后端已停用：保留空实现，避免首页首次打开时网络回包批量写
+        // UserDefaults 触发 SwiftUI 视图反复重建（表现为整页上下抖动）。
+        return
     }
 
     private func apply(_ config: RemoteConfig) {

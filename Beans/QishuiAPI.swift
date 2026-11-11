@@ -178,8 +178,11 @@ struct QishuiSearchPageState {
 final class QishuiAPI: ObservableObject {
     static let shared = QishuiAPI()
 
+    /// 汽水音源接口地址（可配置）。原项目作者的代理服务已不再默认连接：
+    /// 后续自建后端时，把地址写入 UserDefaults 的 beans.qishui.apiBaseURL 即可启用，
+    /// 也可在设置页加输入框绑定同一个 key。未配置时使用保留域名，不会连任何外部主机。
     private static let baseURLKey = "beans.qishui.apiBaseURL"
-    private static let defaultBaseURL = "http://189.24.78.193/qishui"
+    private static let defaultBaseURL = "https://backend.invalid/qishui"
     private static let fastCatalogPaths: Set<String> = [
         "/search/mixed", "/search", "/search/playlist", "/recommend/playlist"
     ]
@@ -545,7 +548,7 @@ final class QishuiAPI: ObservableObject {
         request.timeoutInterval = Self.fastCatalogPaths.contains(path) ? 15 : 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)

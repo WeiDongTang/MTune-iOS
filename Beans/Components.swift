@@ -1841,12 +1841,12 @@ struct SectionEntrance: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // 只做不改变布局的渐显。首屏若有 @AppStorage 批量写入导致视图重建，
+            // 带 offset 的入场动画会被反复重播，表现为整页上下抖动（v2.5 修复）。
             .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 14)
             .onAppear {
-                withAnimation(.easeOut(duration: 0.5).delay(delay)) {
-                    appeared = true
-                }
+                guard !appeared else { return }
+                appeared = true
             }
     }
 }

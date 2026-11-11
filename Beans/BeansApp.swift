@@ -11,7 +11,6 @@ struct BeansApp: App {
     /// 免责声明确认状态：未确认前主界面在模糊层下方可见，确认后移除门禁
     @AppStorage("beans.disclaimerAccepted") private var disclaimerAccepted = false
     @AppStorage("beans.language") private var languageRaw = AppLanguage.chinese.rawValue
-    @State private var showEasterEgg = false
 
     init() {
         // 闪退检测：优先初始化，检测上次异常退出并安装崩溃捕获
@@ -33,7 +32,10 @@ struct BeansApp: App {
             "beans.haptics.enabled": true,
             "beans.playback.autoResumeLast": false,
             "beans.playback.autoSkipOnFailure": true,
-            "beans.nowPlaying.enabled.v1": true
+            "beans.nowPlaying.enabled.v1": true,
+            // 原项目后端停用后，下载权限默认对本机解锁，避免下载按钮失效
+            BeansBackendSettings.downloadUnlockKey: true,
+            BeansBackendSettings.downloadGlobalUnlockKey: true
         ])
 
         // Restore wallpaper files before the first SwiftUI frame is created.
@@ -55,22 +57,9 @@ struct BeansApp: App {
                 if !disclaimerAccepted {
                     OnboardingView { disclaimerAccepted = true }
                 }
-                if showEasterEgg {
-                    EasterEggOverlay {
-                        showEasterEgg = false
-                    }
-                    .transition(.opacity)
-                    .zIndex(100)
-                }
             }
             .background(BeansScrollFadeProbe())
             .environment(\.locale, Locale(identifier: languageRaw))
-            .onReceive(NotificationCenter.default.publisher(for: .beansEasterEggRequested)) { _ in
-                guard !showEasterEgg else { return }
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showEasterEgg = true
-                }
-            }
             .onAppear {
                 BeansCarPlayCoordinator.shared.configure(player: player)
             }
@@ -80,15 +69,11 @@ struct BeansApp: App {
                 player.restorePersistedPlayMode()
                 player.resumePersistedPlaybackIfEnabled()
                 FontManager.reinstallIfNeeded()
-                await DeviceReporter.shared.reportLaunch()
-                await RemoteControlStore.shared.refreshIfNeeded(force: true)
             }
             .onChange(of: scenePhase) { phase in
                 guard phase == .active else { return }
                 HighRefreshKeeper.shared.startIfNeeded()
                 Task {
-                    await DeviceReporter.shared.reportHeartbeat()
-                    await RemoteControlStore.shared.refreshIfNeeded()
                 }
             }
         }

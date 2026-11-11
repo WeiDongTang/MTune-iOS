@@ -193,8 +193,9 @@ struct SongCell: View {
             }
         }
         .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 8)
-        .animation(.easeOut(duration: 0.28), value: appeared)
-        .onAppear { appeared = true }
+        .onAppear {
+            guard !appeared else { return }
+            appeared = true
+        }
     }
 }

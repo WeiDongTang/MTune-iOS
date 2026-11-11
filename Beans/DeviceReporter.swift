@@ -110,8 +110,15 @@ final class DeviceReporter {
     private var reported = false
     private var heartbeatTask: Task<Void, Never>?
     private var heartbeatInFlight = false
-    private let apiEndpoint = URL(string: "http://189.24.78.193/beans")!
-    private let legacyHeartbeatEndpoint = URL(string: "http://189.24.78.193/beans/heartbeat")!
+    // 原项目后端地址已移除：.invalid 为 RFC 2606 保留域名，永不解析，
+    // 即使误开 backendEnabled 也不会连接任何外部主机。
+    // 后续自建后端时，把这两个地址改成自己的服务并打开 backendEnabled 即可。
+    private let apiEndpoint = URL(string: "https://backend.invalid/beans")!
+    private let legacyHeartbeatEndpoint = URL(string: "https://backend.invalid/beans/heartbeat")!
+
+    /// 原项目后端总开关：false 时本类不发起任何网络请求、不启动心跳，
+    /// 但保留全部方法签名供反馈/开发者工具等调用点编译通过。
+    private let backendEnabled = false
 
     private init() {}
 
@@ -120,6 +127,7 @@ final class DeviceReporter {
     }
 
     func reportLaunch() async {
+        guard backendEnabled else { return }
         guard !reported else { return }
         reported = true
         defer { startHeartbeatLoop() }
@@ -156,6 +164,7 @@ final class DeviceReporter {
     }
 
     private func startHeartbeatLoop() {
+        guard backendEnabled else { return }
         guard heartbeatTask == nil else { return }
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -218,8 +227,8 @@ final class DeviceReporter {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 8
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(FeedbackListResponse.self, from: data)
         guard result.ok != false else {
@@ -237,11 +246,11 @@ final class DeviceReporter {
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(DeviceIdentity.userID, forHTTPHeaderField: "X-Beans-User-ID")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "user_id": DeviceIdentity.userID
         ])
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await performRequest(request)
         try validate(response)
         let result = try decodeResponse(data)
         guard result.ok != false else {
@@ -255,6 +264,17 @@ final class DeviceReporter {
         }
         let root = apiEndpoint.deletingLastPathComponent()
         return URL(string: rawValue, relativeTo: root)?.absoluteURL
+    }
+
+    /// 所有网络出口的统一闸门：后端停用时直接抛错，绝不发出请求。
+    private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        guard backendEnabled else {
+            throw BackendRequestError.server(beansLocalized(
+                "后端服务已停用，此功能暂不可用。",
+                "Backend service is disabled."
+            ))
+        }
+        return try await URLSession.shared.data(for: request)
     }
 
     private func endpoint(for action: String) -> URL {
@@ -283,9 +303,9 @@ final class DeviceReporter {
         request.httpMethod = "POST"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await performRequest(request)
         try validate(response)
         return data
     }
@@ -327,9 +347,9 @@ final class DeviceReporter {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(String(body.count), forHTTPHeaderField: "Content-Length")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = body
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         return data
     }
@@ -367,7 +387,7 @@ final class DeviceReporter {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "developer_user_id": DeviceIdentity.userID,
             "developer_public_user_id": DeviceIdentity.publicID,
@@ -377,7 +397,7 @@ final class DeviceReporter {
         ])
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await performRequest(request)
             try validate(response, body: data)
             let result = try decodeResponse(data)
             guard result.ok != false else {
@@ -418,8 +438,8 @@ final class DeviceReporter {
         request.timeoutInterval = 8
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansGlobalDownloadResponse.self, from: data)
         guard result.ok != false else {
@@ -439,13 +459,13 @@ final class DeviceReporter {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "developer_user_id": DeviceIdentity.userID,
             "developer_public_user_id": DeviceIdentity.publicID,
             "enabled": enabled
         ])
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansGlobalDownloadResponse.self, from: data)
         guard result.ok != false else {
@@ -473,8 +493,8 @@ final class DeviceReporter {
         request.timeoutInterval = 8
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansDeveloperAnnouncementResponse.self, from: data)
         guard result.ok != false else {
@@ -531,7 +551,7 @@ final class DeviceReporter {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "developer_user_id": DeviceIdentity.userID,
             "developer_public_user_id": DeviceIdentity.publicID,
@@ -543,7 +563,7 @@ final class DeviceReporter {
         ])
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await performRequest(request)
             try validate(response, body: data)
             let result = try decodeResponse(data)
             guard result.ok != false else {
@@ -643,8 +663,8 @@ final class DeviceReporter {
         request.timeoutInterval = 4
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansExclusiveAccessStatusResponse.self, from: data)
         guard result.ok != false, let record = result.record else {
@@ -675,8 +695,8 @@ final class DeviceReporter {
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansDownloadAccessResponse.self, from: data)
         guard result.ok != false else {
@@ -706,8 +726,8 @@ final class DeviceReporter {
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("close", forHTTPHeaderField: "Connection")
-        request.setValue("Beans-Music/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await performRequest(request)
         try validate(response, body: data)
         let result = try JSONDecoder().decode(BeansExclusiveAccessResponse.self, from: data)
         guard result.ok != false else {

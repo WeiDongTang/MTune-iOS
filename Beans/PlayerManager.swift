@@ -837,6 +837,13 @@ final class PlayerManager: NSObject, ObservableObject {
         pushHistory(song)
         savePersistedPlaybackState()
         Task {
+            // 群晖 NAS 曲目：独立于在线平台/第三方音源解析链，直接换取带鉴权的播放地址。
+            // 放在最前面可避免 NAS 歌曲落入 netease 官方解析、VIP 判定与跨平台回退逻辑。
+            if let nasItem = song.nasItem {
+                await self.loadNASPlayback(song: song, item: nasItem,
+                                          generation: generation, resumeAt: initialProgress)
+                return
+            }
             var urlString: String?
             var bilibiliURLs: [URL] = []
             var bilibiliErrorMessage: String?
@@ -970,6 +977,35 @@ final class PlayerManager: NSObject, ObservableObject {
                     attemptedQQOfficialBRs: attemptedQQOfficialBRs
                 )
                 self.prefetchNextThirdPartyIfNeeded(currentWasThirdParty: false, song: song)
+            }
+        }
+    }
+
+    // MARK: - 群晖 NAS 播放（NasTune 扩展）
+    /// 会话型直链（_sid）每次切歌都重新换，避免过期 403；失败时明确给出中文原因，
+    /// 不进入跨平台回退，因为 NAS 曲目没有「换平台」的语义。
+    private func loadNASPlayback(song: Song, item: NASItem,
+                                generation: Int, resumeAt: Double) async {
+        do {
+            let playback = try await NASService.shared.playback(for: item)
+            await MainActor.run {
+                guard generation == self.loadGeneration else { return }
+                self.setupPlayer(url: playback.url, resumeAt: resumeAt,
+                                 extraHeaders: playback.headers)
+            }
+        } catch {
+            await MainActor.run {
+                guard generation == self.loadGeneration else { return }
+                self.isBuffering = false
+                self.isPlaying = false
+                self.loadFailed = true
+                self.finalizedFailureSongKey = song.identityKey
+                let msg = beansLocalized(
+                    "群晖播放失败：\(error.localizedDescription)",
+                    "NAS playback failed: \(error.localizedDescription)"
+                )
+                self.finishUnrecoverablePlaybackFailure(
+                    song: song, reason: error.localizedDescription, message: msg)
             }
         }
     }
@@ -1326,7 +1362,8 @@ final class PlayerManager: NSObject, ObservableObject {
         isThirdParty: Bool = false,
         thirdPartyQuality: ThirdPartyAudioQuality? = nil,
         qqOfficialBR: String? = nil,
-        attemptedQQOfficialBRs: [String] = []
+        attemptedQQOfficialBRs: [String] = [],
+        extraHeaders: [String: String] = [:]
     ) {
         guard ensurePlaybackAllowed(), let loadedSong = currentSong else { return }
         if isThirdParty {
@@ -1354,7 +1391,14 @@ final class PlayerManager: NSObject, ObservableObject {
         // playing，随后以 AVFoundation -11849 失败。
         let item: AVPlayerItem
         var playbackHeaders: [String: String] = [:]
-        if isQQAudioHost(url.host) {
+        if !extraHeaders.isEmpty {
+            // 群晖 NAS：WebDAV Basic Auth / Audio Station Cookie，透传给 AVURLAsset，
+            // 否则 302 到登录页或返回 403，表现为「点开没反应」。
+            let asset = AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": extraHeaders
+            ])
+            item = AVPlayerItem(asset: asset)
+        } else if isQQAudioHost(url.host) {
             playbackHeaders = [
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:80.0) Gecko/20100101 Firefox/80.0",
                 "Referer": "https://y.qq.com/",
