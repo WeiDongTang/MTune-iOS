@@ -87,9 +87,10 @@ struct SearchView: View {
                 }
                 Section {
                     if thirdParty.isEmpty {
-                        Text("未配置第三方元数据 Provider（App 只提供聚合框架，不内置平台实现）")
+                        Text("本平台的在线搜索未返回结果（默认接口目前仅覆盖网易云）。群晖自有文件仍可正常检索，也可在「设置 → 在线搜索」更换接口。")
                             .font(.ntCap2)
                             .foregroundColor(NT.ink3)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
                         ForEach(thirdParty) { track in
                             resultRow(track, badge: "未下载 · 可选音质")
@@ -100,7 +101,7 @@ struct SearchView: View {
                 Section {
                     EmptyStateView(systemImage: "magnifyingglass",
                                    title: "没有找到「\(query)」",
-                                   detail: "群晖自有库已检索。第三方曲库需要自行配置元数据 Provider。")
+                                   detail: emptyDetail)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
@@ -174,8 +175,19 @@ struct SearchView: View {
         history = Array(list.prefix(12))
         SearchHistory.save(history)
 
-        // MetadataProvider 做跨源聚合 + 归一化去重；未注册的平台 Provider 返回空
-        await library.unifiedSearch(q)
+        // MetadataProvider 做跨源聚合 + 归一化去重；把选中的平台传下去，
+        // 空集合表示「全源聚合」（此前的实现忽略了 chips，选中态不起作用）。
+        await library.unifiedSearch(q, sources: Array(enabledSources))
         results = library.searchResults
+    }
+
+    private var emptyDetail: String {
+        if !settings.onlineSearchEnabled {
+            return "在线搜索已关闭。请到「设置 → 在线搜索」开启，或更换搜索接口地址。"
+        }
+        if !enabledSources.isEmpty && !enabledSources.contains(.netease) {
+            return "当前选中的平台暂未被搜索接口覆盖；请切到「全源聚合」或「网易云」再试。默认接口目前仅支持网易云。"
+        }
+        return "群晖自有库与在线曲库都已检索。若仍无结果，请确认已在「设置 → 自定义源管理」导入音源脚本，且搜索接口地址可用。"
     }
 }

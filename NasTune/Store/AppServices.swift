@@ -46,9 +46,9 @@ final class AppServices {
         #if !NASTUNE_APPSTORE
         // 第三方：只负责 ID + 音质 → 播放直链；元数据由可插拔 Provider 提供。
         // 所有平台源共享一个 LXRuntime，运行时内部装载多个自定义源脚本并按策略换源。
-        let runtime = LXRuntime(apiKeyProvider: {
-            KeychainStore.shared.readString(service: "cn.nastune.lx", account: "apikey")
-        })
+        // 运行时不注入任何 API Key：真实音源脚本把卡密写在脚本内部，
+        // 请求时自己带 X-API-Key 头（已在真实服务端实测有效）。
+        let runtime = LXRuntime()
         for sid in [SourceID.netease, .qq, .kugou, .kuwo, .migu] {
             let source = LXSource(
                 sourceID: sid,
@@ -59,6 +59,12 @@ final class AppServices {
             )
             registry.register(source)
         }
+        // 在线搜索：官方自定义源协议不提供搜索，由可配置 Provider 补齐。
+        // 搜索结果只含元数据，播放链接仍由上面的音源脚本运行时解析。
+        for sid in [SourceID.netease, .qq, .kugou, .kuwo, .migu] {
+            metadataProvider.register(OnlineSearchProvider(sourceID: sid))
+        }
+
         // 启动时从磁盘快照预装载（导入过音源即可直接播放，无需先进入设置页）
         runtime.reload(scripts: CustomSourceStore.diskEnabledScripts(),
                        autoSwitch: UserDefaults.standard.object(forKey: "nt.source.autoSwitch") as? Bool ?? true)

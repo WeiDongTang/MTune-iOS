@@ -69,8 +69,9 @@ struct OnboardingView: View {
 
                 Section {
                     Button {
+                        // 只置 completed 让 fullScreenCover 收起；跳转交由 RootView 处理，
+                        // 避免同一事务里既 dismiss 又 post 通知导致的呈现时序竞争。
                         completed = true
-                        dismiss()
                         NotificationCenter.default.post(name: .ntOpenSettings, object: nil)
                     } label: {
                         Label("去连接群晖 NAS", systemImage: "externaldrive.badge.plus")
@@ -80,7 +81,6 @@ struct OnboardingView: View {
                     #if !NASTUNE_APPSTORE
                     Button {
                         completed = true
-                        dismiss()
                         NotificationCenter.default.post(name: .ntOpenCustomSources, object: nil)
                     } label: {
                         Label("去添加自定义音源", systemImage: "plus.circle")

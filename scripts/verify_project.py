@@ -128,6 +128,7 @@ EXPECTED = {
     'QueueView','DownloadSheet','NasTuneApp','AppDelegate','CarPlaySceneDelegate',
     'NetworkMonitor','LocalNetworkProbe','OnboardingView',
     'CustomSourceStore','LXCustomSource','SourceImportError','CustomSourceManageView',
+    'OnlineSearchProvider','OnlineSearchClient',
 }
 missing = sorted(EXPECTED - definitions)
 if missing:
@@ -197,8 +198,9 @@ print('=' * 66)
 for line in info:
     if line:
         print('  · ' + line)
-print('  · 编译隔离文件：LXRuntime / LXSource / CustomSourceStore / CustomSourceManageView'
-      '（#if !NASTUNE_APPSTORE，App Store 变体彻底移除第三方音源模块）')
+print('  · 编译隔离文件：LXRuntime / LXSource / CustomSourceStore / '
+      'CustomSourceManageView / OnlineSearchProvider'
+      '（#if !NASTUNE_APPSTORE，App Store 变体彻底移除第三方音源与在线搜索模块）')
 print()
 if warnings:
     print(f'警告 {len(warnings)} 条：')

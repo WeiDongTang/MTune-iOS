@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 struct CustomSourceManageView: View {
     @EnvironmentObject var settings: SettingsStore
     @StateObject private var store = CustomSourceStore.shared
+    /// 本页以 sheet 呈现，必须给显式关闭入口，否则 iOS 上无法下拉/返回，用户只能杀 App
+    @Environment(\.dismiss) private var dismiss
 
     @State private var urlText = ""
     @State private var showImporter = false
@@ -18,6 +20,12 @@ struct CustomSourceManageView: View {
     @State private var editing: LXCustomSource?
     @State private var editName = ""
     @State private var editURL = ""
+
+    // 运行时状态（applySources 后同步刷新，让装载失败原因可见）
+    @State private var loadedCount = 0
+    @State private var loadedOK = false
+    @State private var diagnostics: [String] = []
+    @State private var declaredPlatforms = ""
 
     private var allowedTypes: [UTType] {
         [UTType(filenameExtension: "js") ?? .plainText, .plainText, .text]
@@ -110,6 +118,7 @@ struct CustomSourceManageView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 7) {
                     note("开启后，当当前音源播放失败时，将尝试自动切换并搜索其它已启用的可用音源播放。")
+                    note("音源脚本只负责把歌曲 ID 换成播放链接；搜索与歌曲信息由「设置 → 在线搜索」另接的接口提供，两者相互独立。")
                     note("支持 GitHub 链接，会自动转换为 raw 格式；支持本地 .js 文件多选导入。")
                     note("URL 导入的源会显示 \"URL\" 标记，可点卡片右侧刷新按钮更新到新版本。")
                     note("旧版本已导入但没显示刷新按钮的源，可点编辑按钮绑定一次 URL。")
@@ -121,8 +130,22 @@ struct CustomSourceManageView: View {
                 HStack {
                     Text("运行时已装载")
                     Spacer()
-                    Text("\(AppServices.shared.lxRuntime.loadedSourceNames.count) 个脚本")
-                        .font(.ntCap).foregroundColor(NT.ink2)
+                    Text("\(loadedCount) 个脚本")
+                        .font(.ntCap).foregroundColor(loadedOK ? NT.ink2 : NT.amber)
+                }
+                if loadedOK && !declaredPlatforms.isEmpty {
+                    HStack(alignment: .top) {
+                        Text("声明支持的平台")
+                        Spacer()
+                        Text(declaredPlatforms)
+                            .font(.ntCap2).foregroundColor(NT.ink2)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+                ForEach(diagnostics, id: \.self) { err in
+                    Text("⚠ \(err)")
+                        .font(.ntCap2).foregroundColor(NT.amber)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let message = store.lastMessage {
                     Text(message).font(.ntCap2).foregroundColor(NT.brand)
@@ -130,13 +153,18 @@ struct CustomSourceManageView: View {
             } header: {
                 Text("状态")
             } footer: {
-                Text("导入、启用、删除或刷新后会立即重新装载脚本，无需重启 App。")
+                Text("导入、启用、删除或刷新后会立即重新装载脚本，无需重启 App。脚本按 LX Music 官方协议注册 request 事件；装载失败时上方会显示具体原因。点右上角 ↻ 可手动重新装载。")
             }
         }
         .listStyle(.insetGrouped)
         .navigationTitle("自定义源管理")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button("完成") { dismiss() }
+                    .font(.ntSub.weight(.semibold))
+                    .foregroundColor(NT.brand)
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     applySources()
@@ -334,10 +362,16 @@ struct CustomSourceManageView: View {
         }
     }
 
-    /// 把最新已启用脚本推给运行时（纯值跨并发边界）
+    /// 把最新已启用脚本推给运行时（纯值跨并发边界），并把装载结果同步回 UI
     private func applySources() {
         AppServices.shared.reloadCustomSources(store.enabledScripts(),
                                                autoSwitch: settings.autoSwitchSource)
+        let runtime = AppServices.shared.lxRuntime
+        loadedCount = runtime.loadedSourceNames.count
+        loadedOK = runtime.hasLoadedScripts
+        diagnostics = runtime.loadDiagnostics
+        let keys = runtime.declaredQualitys.keys.sorted()
+        declaredPlatforms = keys.isEmpty ? "" : keys.joined(separator: " / ")
     }
 
     private func dateString(_ date: Date) -> String {

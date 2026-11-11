@@ -65,9 +65,10 @@ final class LibraryStore: ObservableObject {
     }
 
     /// 统一搜索：跨源聚合 + 归一化去重，群晖版本优先
-    func unifiedSearch(_ query: String) async {
-        let sources = Array(AppServices.shared.registry.sources.keys)
-        searchResults = (try? await AppServices.shared.metadata.search(query: query, in: sources)) ?? []
+    /// - Parameter sources: 搜索页选中的平台；空数组表示「全源聚合」（查询全部已注册源）
+    func unifiedSearch(_ query: String, sources: [SourceID] = []) async {
+        let chosen = sources.isEmpty ? Array(AppServices.shared.registry.sources.keys) : sources
+        searchResults = (try? await AppServices.shared.metadata.search(query: query, in: chosen)) ?? []
     }
 
     /// 归档到群晖后增量刷新，避免整库重扫

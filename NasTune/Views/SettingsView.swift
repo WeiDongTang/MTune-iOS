@@ -8,7 +8,6 @@ struct SettingsView: View {
     @EnvironmentObject var network: NetworkMonitor
 
     @State private var password = ""
-    @State private var apiKey = ""
     @State private var message: String?
     @State private var showOnboarding = false
     @State private var activeTransport: ActiveSynologyTransport = .unknown
@@ -143,16 +142,6 @@ struct SettingsView: View {
 
             #if !NASTUNE_APPSTORE
             Section {
-                SecureField("API Key（仅存 Keychain，绝不入仓）", text: $apiKey)
-                    .textInputAutocapitalization(.never)
-                Button("保存 API Key") {
-                    guard !apiKey.isEmpty else { return }
-                    settings.saveAPIKey(apiKey)
-                    apiKey = ""
-                    message = "API Key 已存入 Keychain"
-                }
-                .foregroundColor(NT.brand)
-
                 Button {
                     NotificationCenter.default.post(name: .ntOpenCustomSources, object: nil)
                 } label: {
@@ -167,15 +156,33 @@ struct SettingsView: View {
                 .foregroundColor(NT.brand)
 
                 HStack {
-                    Text("API Key")
+                    Text("运行时已装载")
                     Spacer()
-                    Text(settings.hasAPIKey ? "已设置" : "未设置")
-                        .foregroundColor(settings.hasAPIKey ? NT.ink2 : NT.amber)
+                    Text("\(AppServices.shared.lxRuntime.loadedSourceNames.count) 个脚本")
+                        .font(.ntCap)
+                        .foregroundColor(AppServices.shared.lxRuntime.hasLoadedScripts ? NT.ink2 : NT.amber)
                 }
             } header: {
                 Text("音源管理")
             } footer: {
-                Text("在「自定义源管理」里可导入多个脚本、从 URL 更新、启用/停用，并开启自动切换音源。脚本只存本机沙盒。App Store 版编译期移除本模块。")
+                Text("音源以脚本链接形式导入：粘贴脚本 URL 或选择本地 .js 即可。卡密等凭据写在脚本内部、由脚本自己携带，App 不需要也不提供单独的 API Key 输入框。脚本只存本机沙盒；App Store 版编译期移除本模块。")
+            }
+
+            Section {
+                Toggle("启用在线搜索", isOn: $settings.onlineSearchEnabled)
+                TextField("搜索接口地址（留空用默认）", text: $settings.onlineSearchBaseURL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("恢复默认接口") {
+                    settings.onlineSearchBaseURL = ""
+                    message = "已恢复默认搜索接口"
+                }
+                .foregroundColor(NT.brand)
+            } header: {
+                Text("在线搜索")
+            } footer: {
+                Text("LX Music 自定义源协议只负责「歌曲 ID → 播放链接」，不提供搜索；你给的演示服务也没有搜索端点（已实测 /search 等全部 404）。因此曲库搜索由这里另接的公开接口提供，播放仍复用你导入的音源脚本。默认接口目前仅支持网易云，可换成支持多平台的同类服务；此功能与音源脚本相互独立，可单独关闭。")
             }
 
             Section("音源健康") {
@@ -205,7 +212,7 @@ struct SettingsView: View {
             }
 
             Section("关于") {
-                HStack { Text("版本"); Spacer(); Text("0.2.0 · iOS 16+").foregroundColor(NT.ink3) }
+                HStack { Text("版本"); Spacer(); Text("0.3.0 · iOS 16+").foregroundColor(NT.ink3) }
                 HStack { Text("分发"); Spacer(); Text("未签名 / Sideload").foregroundColor(NT.ink3) }
                 Text("鸣谢 LX Music 及自定义音源脚本作者。第三方内容仅供个人使用。")
                     .font(.ntCap2)

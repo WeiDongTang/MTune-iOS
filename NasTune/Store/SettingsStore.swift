@@ -30,7 +30,12 @@ final class SettingsStore: ObservableObject {
         static let carPlayOnly = "nt.carplay.onlyDownloaded"
         static let transport   = "nt.nas.transport"
         static let autoSwitch  = "nt.source.autoSwitch"
+        static let searchOn    = "nt.search.online.enabled"
+        static let searchBase  = "nt.search.online.base"
     }
+
+    /// 在线搜索接口的默认地址（留空即使用此值；GD 音乐台目前仅支持网易云）
+    static let defaultSearchBase = "https://music-api.gdstudio.xyz/api.php"
 
     // MARK: NAS 连接（密码在 Keychain，不在这里）
     @Published var nasHost: String = ""            { didSet { persist() } }
@@ -50,6 +55,12 @@ final class SettingsStore: ObservableObject {
     @Published var transportMode: SynologyTransportMode = .auto { didSet { persist() } }
     /// 自动切换音源：当前音源解析失败时，尝试其它可用音源（对应自定义源管理页的开关）
     @Published var autoSwitchSource: Bool = true { didSet { persist() } }
+
+    // MARK: 在线搜索（v2.3）
+    /// 官方自定义源协议不含搜索，由可配置的公开搜索接口提供曲库元数据
+    @Published var onlineSearchEnabled: Bool = true { didSet { persist() } }
+    /// 留空 = 使用默认地址；可换成支持多平台的同类服务
+    @Published var onlineSearchBaseURL: String = "" { didSet { persist() } }
 
     // MARK: 外观 / 系统
     @Published var themeMode: ThemeMode = .system  { didSet { persist() } }
@@ -76,6 +87,8 @@ final class SettingsStore: ObservableObject {
         thirdPartyDownloadConfirmed = defaults.bool(forKey: Key.rights)
         carPlayOnlyDownloaded = defaults.object(forKey: Key.carPlayOnly) as? Bool ?? true
         autoSwitchSource = defaults.object(forKey: Key.autoSwitch) as? Bool ?? true
+        onlineSearchEnabled = defaults.object(forKey: Key.searchOn) as? Bool ?? true
+        onlineSearchBaseURL = defaults.string(forKey: Key.searchBase) ?? ""
         applyConfiguration()
     }
 
@@ -92,25 +105,6 @@ final class SettingsStore: ObservableObject {
     var isConfigured: Bool { !nasHost.isEmpty && !nasAccount.isEmpty && hasNASPassword }
 
     var hasNASPassword: Bool { KeychainStore.shared.readNASPassword() != nil }
-
-    #if !NASTUNE_APPSTORE
-    var hasAPIKey: Bool {
-        KeychainStore.shared.readString(service: "cn.nastune.lx", account: "apikey") != nil
-    }
-
-    func saveAPIKey(_ key: String) {
-        _ = KeychainStore.shared.save(key, service: "cn.nastune.lx", account: "apikey")
-    }
-
-    /// 用户运行时导入音源脚本（绝不内置在线下载，App Store 2.5.2）
-    func importScript(_ text: String) {
-        _ = KeychainStore.shared.save(text, service: "cn.nastune.lx", account: "script")
-    }
-
-    var hasImportedScript: Bool {
-        KeychainStore.shared.readString(service: "cn.nastune.lx", account: "script") != nil
-    }
-    #endif
 
     func saveNASPassword(_ password: String) {
         _ = KeychainStore.shared.saveNASPassword(password, account: nasAccount)
@@ -135,6 +129,8 @@ final class SettingsStore: ObservableObject {
         defaults.set(carPlayOnlyDownloaded, forKey: Key.carPlayOnly)
         defaults.set(transportMode.rawValue, forKey: Key.transport)
         defaults.set(autoSwitchSource, forKey: Key.autoSwitch)
+        defaults.set(onlineSearchEnabled, forKey: Key.searchOn)
+        defaults.set(onlineSearchBaseURL, forKey: Key.searchBase)
         applyConfiguration()
     }
 }

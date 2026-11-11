@@ -70,7 +70,11 @@ struct RootView: View {
         }
         #if !NASTUNE_APPSTORE
         .onReceive(NotificationCenter.default.publisher(for: .ntOpenCustomSources)) { _ in
-            showSourceManager = true
+            // 引导页是 fullScreenCover：若在它收起的同一事务里立即 present 另一个 sheet，
+            // sheet 会被吞掉（表现为「点了没反应」或卡在添加页）。延后到收起动画结束之后。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                showSourceManager = true
+            }
         }
         .sheet(isPresented: $showSourceManager) {
             NavigationStack { CustomSourceManageView() }
