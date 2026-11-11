@@ -21,7 +21,9 @@ on:
 
 concurrency:
   group: unsigned-ipa-${{ github.ref }}
-  cancel-in-progress: true
+  # 不取消进行中的构建：macOS runner 排队较久，重复推送时让新 run 排队即可，
+  # 避免出现「任何步骤都未执行就被 cancelled」的假失败。
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -29,7 +31,10 @@ permissions:
 jobs:
   build:
     name: Archive & package unsigned IPA
-    runs-on: macos-14
+    # macos-14 镜像已于 2026-11-02 被 GitHub 正式退役（官方 changelog），
+    # 继续使用会导致 job 无法分配 runner 并被立即 cancelled。
+    # macos-latest 当前为 macOS 26 / arm64，与同账户已验证成功的 SynoCam 一致。
+    runs-on: macos-latest
     timeout-minutes: 45
 
     env:
@@ -42,15 +47,24 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          if [ -d /Applications/Xcode_15.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer
+          # 不写死 Xcode 版本：macos-latest 镜像的 Xcode 会随 GitHub 更新。
+          # 优先沿用 runner 已选定的 Xcode；仅当 xcodebuild 不可用时才自动探测。
+          if xcodebuild -version >/dev/null 2>&1; then
+            echo "沿用 runner 默认 Xcode：$(xcode-select -p)"
           else
-            XCODE_APP=$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | sort | tail -1)
-            echo "使用 Xcode: $XCODE_APP"
+            XCODE_APP=$(find /Applications -maxdepth 1 \( -name 'Xcode*.app' \) -print | sort | tail -1 || true)
+            if [ -z "$XCODE_APP" ]; then
+              echo "::error::未在 /Applications 找到 Xcode"
+              ls -la /Applications | head -40
+              exit 1
+            fi
+            echo "切换到 Xcode: $XCODE_APP"
             sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           fi
           xcodebuild -version
           swift --version
+          echo "可用 SDK："
+          xcodebuild -showsdks | grep -i ios || true
 
       - name: Install XcodeGen
         run: |
