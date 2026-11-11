@@ -1136,7 +1136,7 @@ private extension ProfileView {
                             }
                         }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isDeveloper ? "Beans Creator" : "用户 ID")
+                        Text(isDeveloper ? "NasTune Creator" : "用户 ID")
                             .font(BeansFont.appFont(14, .semibold))
                             .foregroundStyle(Color.beansLabel)
                         Text(isDeveloper ? "专属开发者铭牌" : "绑定当前设备，永久保留")
@@ -3092,7 +3092,7 @@ struct SettingsView: View {
                         Text("液态容器颜色")
                             .font(BeansFont.appFont(15))
                             .foregroundStyle(Color.beansLabel)
-                        Text("只影响 Beans 自定义液态容器，系统原生玻璃不变")
+                        Text("只影响 NasTune 自定义液态容器，系统原生玻璃不变")
                             .font(BeansFont.appFont(11))
                             .foregroundStyle(Color.beansComment)
                     }
@@ -4368,7 +4368,7 @@ struct SettingsView: View {
     private var runtimeVersionText: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "Beans \(version) (Build \(build))"
+        return "NasTune \(version) (Build \(build))"
     }
 
     private var runtimeScreenDimensions: String {

@@ -40,8 +40,8 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild \
-            -project Beans.xcodeproj \
-            -scheme Beans \
+            -project NasTune.xcodeproj \
+            -scheme NasTune \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -52,8 +52,8 @@ jobs:
 
       - name: Verify deployment target and unsigned payload
         run: |
-          APP="build/Build/Products/Release-iphoneos/Beans.app"
-          test -d "$APP" && test -f "$APP/Info.plist" && test -x "$APP/Beans"
+          APP="build/Build/Products/Release-iphoneos/NasTune.app"
+          test -d "$APP" && test -f "$APP/Info.plist" && test -x "$APP/NasTune"
           echo "== Info.plist =="
           plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|MinimumOSVersion|CFBundleDisplayName|NSLocalNetworkUsageDescription"
           echo "== 签名检查（应为空）=="
@@ -67,13 +67,13 @@ jobs:
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Beans.app Payload/
+          cp -R build/Build/Products/Release-iphoneos/NasTune.app Payload/
           # 普通 zip，避免 macOS 资源派生数据破坏第三方签名器兼容性
           zip -qry NasTune-unsigned.ipa Payload
           unzip -t NasTune-unsigned.ipa
-          test -d Payload/Beans.app
-          test -f Payload/Beans.app/Info.plist
-          test -x Payload/Beans.app/Beans
+          test -d Payload/NasTune.app
+          test -f Payload/NasTune.app/Info.plist
+          test -x Payload/NasTune.app/NasTune
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4

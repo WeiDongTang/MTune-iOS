@@ -170,7 +170,7 @@ final class DownloadManager: ObservableObject {
 
             // 3) 保存到临时目录（不占用户存储；分享面板自带「存储到文件 / 转发」选项）
             let dir = destinationDirectory ?? FileManager.default.temporaryDirectory
-                .appendingPathComponent("BeansShare", isDirectory: true)
+                .appendingPathComponent("NasTuneShare", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let safeName = "\(song.name) - \(song.artists)"
                 .replacingOccurrences(of: "/", with: "-")
@@ -478,7 +478,7 @@ private final class SongFileDownloadTransfer: NSObject, URLSessionDownloadDelega
             return
         }
         let stagedURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BeansSongDownload-\(UUID().uuidString).tmp")
+            .appendingPathComponent("NasTuneSongDownload-\(UUID().uuidString).tmp")
         do {
             try FileManager.default.moveItem(at: location, to: stagedURL)
             publishProgress(1)
@@ -565,7 +565,7 @@ final class BatchDownloadManager: ObservableObject {
         isDownloading = true
 
         let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("BeansDownloads", isDirectory: true)
+            .appendingPathComponent("NasTuneDownloads", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {

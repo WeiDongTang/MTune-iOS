@@ -2283,7 +2283,7 @@ struct AlbumDetailView: View {
             switch album.source {
             case .netease:
                 guard let id = Int(album.id.replacingOccurrences(of: "netease-", with: "")) else {
-                    throw NSError(domain: "BeansAlbum", code: 1, userInfo: [NSLocalizedDescriptionKey: "专辑 ID 无效"])
+                    throw NSError(domain: "NasTuneAlbum", code: 1, userInfo: [NSLocalizedDescriptionKey: "专辑 ID 无效"])
                 }
                 let details = try? await NetEaseAPI.shared.albumDetails(albumID: id)
                 let direct = details?.songs ?? []

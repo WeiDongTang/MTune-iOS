@@ -14,7 +14,7 @@ final class DetailSongsCache {
     private let storageKey = "beans.detailSongsCache.v1"
     private let lock = NSLock()
     private let persistenceQueue = DispatchQueue(
-        label: "Beans.DetailSongsCache.persistence",
+        label: "NasTune.DetailSongsCache.persistence",
         qos: .utility
     )
     private var entries: [String: Entry]

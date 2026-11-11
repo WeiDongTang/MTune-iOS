@@ -105,7 +105,7 @@ final class BeansLogger: ObservableObject {
 
     private var logDirectory: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("BeansLogs", isDirectory: true)
+            .appendingPathComponent("NasTuneLogs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

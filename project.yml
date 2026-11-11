@@ -1,4 +1,4 @@
-name: Beans
+name: NasTune
 
 options:
   deploymentTarget:
@@ -9,7 +9,7 @@ settings:
     SWIFT_VERSION: "5.0"
 
 targets:
-  Beans:
+  NasTune:
     type: application
     platform: iOS
     sources:
@@ -24,17 +24,19 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.nastune.ios.sideload
-        MARKETING_VERSION: "3.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        PRODUCT_NAME: NasTune
+        MARKETING_VERSION: "3.0.1"
+        CURRENT_PROJECT_VERSION: "2"
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"
         TARGETED_DEVICE_FAMILY: "1,2"
-        SWIFT_OBJC_BRIDGING_HEADER: Beans/Beans-Bridging-Header.h
+        SWIFT_OBJC_BRIDGING_HEADER: Beans/NasTune-Bridging-Header.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGN_ENTITLEMENTS: Beans/Beans.entitlements
+        CODE_SIGN_ENTITLEMENTS: Beans/NasTune.entitlements
     info:
       path: Beans/Info.plist
       properties:
         CFBundleDisplayName: NasTune
+        CFBundleName: NasTune
         LSRequiresIPhoneOS: true
         NSLocalNetworkUsageDescription: NasTune 需要访问局域网以连接您的群晖 NAS 并播放其中的音乐。
         NSBonjourServices:
@@ -67,26 +69,26 @@ targets:
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-  BeansTests:
+  NasTuneTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - BeansTests
     dependencies:
-      - target: Beans
+      - target: NasTune
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.beans.app.tests
+        PRODUCT_BUNDLE_IDENTIFIER: cn.nastune.ios.sideload.tests
 
 schemes:
-  Beans:
+  NasTune:
     build:
       targets:
-        Beans: all
+        NasTune: all
     run:
       config: Debug
     archive:
       config: Release
     test:
       targets:
-        - BeansTests
+        - NasTuneTests

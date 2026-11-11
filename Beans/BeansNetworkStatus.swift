@@ -45,6 +45,6 @@ final class BeansNetworkStatus {
             }
             self.lock.unlock()
         }
-        monitor.start(queue: DispatchQueue(label: "Beans.NetworkStatus"))
+        monitor.start(queue: DispatchQueue(label: "NasTune.NetworkStatus"))
     }
 }

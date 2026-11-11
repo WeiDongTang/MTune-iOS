@@ -163,7 +163,7 @@ final class PlayerManager: NSObject, ObservableObject {
     private var lastListeningPublishUptime = 0.0
     /// Encode and persist playback snapshots away from the main thread.
     private let playbackPersistenceQueue = DispatchQueue(
-        label: "Beans.PlayerManager.playback-persistence",
+        label: "NasTune.PlayerManager.playback-persistence",
         qos: .utility
     )
     private var lastNowPlayingArtworkKey: String?

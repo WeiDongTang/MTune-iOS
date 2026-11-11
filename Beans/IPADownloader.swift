@@ -35,7 +35,7 @@ final class IPADownloader: NSObject, ObservableObject {
     func download(assetURL: URL, version: String) async throws -> URL {
         cancelQuietly()
         let dir = FileManager.default.temporaryDirectory
-        destination = dir.appendingPathComponent("Beans-\(version)-unsigned.ipa")
+        destination = dir.appendingPathComponent("NasTune-\(version)-unsigned.ipa")
 
         progress = 0
         isDownloading = true

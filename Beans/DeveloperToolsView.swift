@@ -422,7 +422,7 @@ private struct DeveloperDownloadGrantSheet: View {
                         Text("下载权限")
                             .font(BeansFont.appFont(24, .bold))
                             .foregroundStyle(Color.beansLabel)
-                        Text("输入对方的设备码。对方需要先启动过 Beans，才能被找到并更新权限。")
+                        Text("输入对方的设备码。对方需要先启动过 NasTune，才能被找到并更新权限。")
                             .font(BeansFont.appFont(13))
                             .foregroundStyle(Color.beansComment)
                             .fixedSize(horizontal: false, vertical: true)

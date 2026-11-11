@@ -467,7 +467,7 @@ struct FeedbackSheet: View {
             let fileExtension = contentType.preferredFilenameExtension
                 ?? (contentType.conforms(to: UTType.movie) ? "mov" : "jpg")
             let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("BeansFeedbackUploads", isDirectory: true)
+                .appendingPathComponent("NasTuneFeedbackUploads", isDirectory: true)
             let destination = directory
                 .appendingPathComponent(UUID().uuidString)
                 .appendingPathExtension(fileExtension)
@@ -613,7 +613,7 @@ private enum FeedbackAttachmentStore {
             }
         }
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("BeansFeedbackUploads", isDirectory: true)
+            .appendingPathComponent("NasTuneFeedbackUploads", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let data = try Data(contentsOf: sourceURL, options: .mappedIfSafe)

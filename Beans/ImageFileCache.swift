@@ -39,7 +39,7 @@ final class BeansAvatarStore: ObservableObject {
                   let image = UIImage(data: data),
                   let jpeg = image.jpegData(compressionQuality: 0.88) {
             let fileURL = Self.storageDirectory
-                .appendingPathComponent("BeansProfileAvatar.jpg")
+                .appendingPathComponent("NasTuneProfileAvatar.jpg")
             do {
                 try FileManager.default.createDirectory(
                     at: fileURL.deletingLastPathComponent(),
@@ -65,7 +65,7 @@ final class BeansAvatarStore: ObservableObject {
 
     func save(data: Data) {
         let fileURL = Self.storageDirectory
-            .appendingPathComponent("BeansProfileAvatar.jpg")
+            .appendingPathComponent("NasTuneProfileAvatar.jpg")
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(),
@@ -92,7 +92,7 @@ final class BeansAvatarStore: ObservableObject {
     func saveVideo(data: Data, fileExtension: String) {
         let ext = fileExtension.isEmpty ? "mov" : fileExtension.lowercased()
         let directory = Self.storageDirectory
-        let fileURL = directory.appendingPathComponent("BeansProfileAvatar").appendingPathExtension(ext)
+        let fileURL = directory.appendingPathComponent("NasTuneProfileAvatar").appendingPathExtension(ext)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             if !path.isEmpty, path != fileURL.path {
@@ -170,7 +170,7 @@ final class BeansProfileNameBackgroundStore: ObservableObject {
         let fileURL = Self.storageDirectory
             // Give every replacement a new URL so AVPlayer and SwiftUI cannot
             // reuse a cached video when two uploads share the same extension.
-            .appendingPathComponent("BeansProfileNameBackground-\(UUID().uuidString)")
+            .appendingPathComponent("NasTuneProfileNameBackground-\(UUID().uuidString)")
             .appendingPathExtension(ext)
         do {
             try FileManager.default.createDirectory(

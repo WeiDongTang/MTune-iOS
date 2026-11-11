@@ -920,7 +920,7 @@
 "NasTune 公告" = "NasTune Announcement";
 "NasTune 启动（版本 \\(Self.appVersion)）" = "NasTune started (version \\(Self.appVersion))";
 "NasTune 是一款聚合网易云音乐、QQ 音乐与酷狗音乐歌单同步能力的第三方音乐播放器客户端，仅供个人学习研究使用。" = "NasTune is a third-party music player for syncing NetEase Cloud Music, QQ Music, and Kugou playlists. For personal learning only.";
-"NasTune设置备份-\\(Self.backupDateString())" = "Beans-\\(Self.backupDateString())";
+"NasTune设置备份-\\(Self.backupDateString())" = "NasTune-\\(Self.backupDateString())";
 "Cookie 格式或登录态无效，请确认已完整复制" = "Cookie format or sign-in state is invalid. Make sure the full Cookie was copied.";
 "DJ 节奏脉冲光效" = "DJ Beat Pulse";
 "iOS 26 原生液态玻璃 · 聚合网易云 / QQ / 酷狗\\n纯 SwiftUI · 完全开源" = "iOS 26 · / QQ / \\n SwiftUI ·";

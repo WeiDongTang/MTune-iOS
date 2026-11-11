@@ -1,5 +1,5 @@
 import XCTest
-@testable import Beans
+@testable import NasTune
 
 final class LyricParserTests: XCTestCase {
     func testNetEaseYRCUsesAbsoluteWordTimes() {

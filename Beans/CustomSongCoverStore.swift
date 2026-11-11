@@ -117,7 +117,7 @@ final class CustomSongCoverStore: ObservableObject {
 
     private init() {
         directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("BeansCustomSongCovers", isDirectory: true)
+            .appendingPathComponent("NasTuneCustomSongCovers", isDirectory: true)
         entries = Self.loadEntries(defaultsKey: defaultsKey, legacyDefaultsKey: legacyDefaultsKey)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         pruneMissingFiles()

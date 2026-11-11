@@ -429,7 +429,7 @@ final class BeansLXScriptRuntime {
     }
 
     private let sourceID: String
-    private let queue = DispatchQueue(label: "Beans.LXScriptRuntime")
+    private let queue = DispatchQueue(label: "NasTune.LXScriptRuntime")
     private let context: JSContext
     private let bridge: BeansLXScriptBridge
     private let timers: BeansLXScriptTimerBridge
@@ -761,7 +761,7 @@ final class BeansLXScriptRuntime {
 final class LXScriptSourceRunner {
     static let shared = LXScriptSourceRunner()
 
-    private let runtimeQueue = DispatchQueue(label: "Beans.LXScriptSourceRunner")
+    private let runtimeQueue = DispatchQueue(label: "NasTune.LXScriptSourceRunner")
     private var cache: [String: BeansLXScriptRuntime] = [:]
 
     struct SourceCheckResult: Sendable {

@@ -96,7 +96,7 @@ final class CrashReporter {
     /// 崩溃 / 异常内容写入崩溃日志文件（尽量简单，避免依赖过多）
     static func writeCrash(_ text: String) {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("BeansLogs", isDirectory: true)
+            .appendingPathComponent("NasTuneLogs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let formatter = DateFormatter()
@@ -126,7 +126,7 @@ final class CrashReporter {
     /// 保存系统在下次启动交付的诊断数据，供定位未捕获的原生崩溃使用。
     static func writeMetricDiagnostic(_ data: Data) {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("BeansLogs", isDirectory: true)
+            .appendingPathComponent("NasTuneLogs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let formatter = DateFormatter()

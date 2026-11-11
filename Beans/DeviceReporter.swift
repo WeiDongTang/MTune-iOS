@@ -245,7 +245,7 @@ final class DeviceReporter {
         request.httpMethod = "DELETE"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(DeviceIdentity.userID, forHTTPHeaderField: "X-Beans-User-ID")
+        request.setValue(DeviceIdentity.userID, forHTTPHeaderField: "X-NasTune-User-ID")
         request.setValue("NasTune/\(UpdateChecker.currentVersion)", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "user_id": DeviceIdentity.userID
@@ -315,7 +315,7 @@ final class DeviceReporter {
         fields: [String: String],
         attachmentURLs: [URL]
     ) async throws -> Data {
-        let boundary = "BeansFeedback-\(UUID().uuidString)"
+        let boundary = "NasTuneFeedback-\(UUID().uuidString)"
         var body = Data()
 
         for (name, value) in fields {

@@ -983,7 +983,7 @@ struct LibraryView: View {
         case .qishui:
             ToastCenter.shared.show("汽水音乐歌单创建暂未开放")
         case .bilibili:
-            ToastCenter.shared.show("哔哩哔哩收藏夹暂不支持在 Beans 内创建")
+            ToastCenter.shared.show("哔哩哔哩收藏夹暂不支持在 NasTune 内创建")
         }
     }
 
@@ -1028,7 +1028,7 @@ struct LibraryView: View {
         case .qishui:
             ToastCenter.shared.show("汽水音乐歌单删除暂未开放")
         case .bilibili:
-            ToastCenter.shared.show("哔哩哔哩收藏夹暂不支持在 Beans 内删除")
+            ToastCenter.shared.show("哔哩哔哩收藏夹暂不支持在 NasTune 内删除")
         }
     }
 
