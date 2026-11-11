@@ -1,5 +1,42 @@
 # MTune 更新日志
 
+## 3.3.1 (build 6)（2026-11-12）
+
+### 问题修复
+
+- **修复「能登录 NAS 却找不到歌曲、无法播放」**：`Beans/NAS/NASView.swift` 里完整的
+  NAS 曲库页（列表 / 曲库内搜索 / 刷新 / 通道横幅 / 点歌播放 / 连接设置）此前**从未挂到任何入口**，
+  是孤儿视图；App 里唯一的 NAS 菜单只打开连接设置表单，保存并连接成功后直接关闭，
+  列库结果写进 `NASService.items` 却没有任何界面消费。本版在「歌单」页新增「NAS 曲库」分区作为入口。
+- 从曲库页内齿轮打开连接设置并保存成功后，只关闭设置页、自动回到曲库页刷新列表，
+  不再「一关了之」；`NASService` 单例的 `connect()` 结果会自动驱动界面更新。
+
+### 新增功能
+
+- **「歌单」页 NAS 曲库分区**（`Beans/NAS/NASLibrarySection.swift`）：卡片摘要显示
+  连接状态、服务类型、当前通道与曲目数，点击进入完整曲库页；未配置时引导去连接。
+  以 sheet 模态呈现（`NASView` 自带 `NavigationStack`，避免与音乐库导航栈嵌套），
+  并显式注入 `PlayerManager`。
+- **列库诊断**（`NASDiagnostics`）：`NASService` 新增只读诊断字段，曲库页提供常驻可折叠区块，
+  显示服务类型、脱敏地址（仅 scheme + host + port，绝不含账号 / 密码 / token）、当前通道、
+  扫描范围、本次读取首数、耗时、扫描时间、数据来源（实时扫描 / 本地缓存）与原始错误。
+- **空库四态提示**：曲库为空时按具体情况给出可操作建议 —— 群晖 WebDAV 提示扫描目录与
+  「修改音乐根目录」、Audio Station 提示套件权限与媒体索引、飞牛 / OpenSubsonic 提示曲库扫描，
+  接口报错显示原始错误，并提供「重新扫描 / 连接设置」按钮。
+- 音乐库板块默认顺序新增「NAS 曲库」；`SectionOrderStore.load()` 会自动补全新板块，
+  用户已保存的排序不会被打乱。「我的 → NAS 连接」入口保持不变，作为纯设置快捷入口。
+
+### 改进
+
+- **首次启动向导页第一页图标**换为 MTune 自有单音符图标（与 `AppIcon` 同源），
+  移除原开源项目的黄色卡通吉祥物，`OnboardingLogo.imageset` 不再含原作者素材。
+- 版本号升级到 **3.3.1 (build 6)**；最低系统 iOS 16.0、XcodeGen + `macos-26` +
+  `CODE_SIGNING_ALLOWED=NO` 未签名构建不变。
+- 播放链路（`PlayerManager.loadNASPlayback` → `NASService.playback(for:)`）与
+  `NASProvider` / `NASService` 三通道分发逻辑均未改动。
+
+---
+
 ## 3.3.0 (build 5)（2026-11-12）
 
 ### 新增功能

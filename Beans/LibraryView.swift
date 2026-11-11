@@ -211,6 +211,8 @@ struct LibraryView: View {
                             }
                         case "最近播放":
                             historySection
+                        case "NAS 曲库":
+                            NASLibrarySection()
                         default:
                             EmptyView()
                         }

@@ -257,3 +257,45 @@ struct NASPlayback {
     /// 该地址是否依赖短时会话（token / _sid 会过期，失败时应重新解析而不是复用）
     let sessionScoped: Bool
 }
+
+// MARK: - 列库诊断（v3.3.1）
+/// 仅用于界面展示，用于回答「连上了却看不到歌」到底卡在哪一步。
+/// 绝不包含账号、密码、token、cookie 等凭据；地址只保留 scheme + host + port。
+struct NASDiagnostics: Equatable {
+    var providerTitle: String = "未配置"
+    /// 脱敏地址：仅 scheme://host[:port]
+    var hostDisplay: String = "—"
+    var channel: String = "未探测"
+    var channelNote: String = "尚未连接 NAS，或未执行通道探测。"
+    /// 本次实际扫描范围（群晖 WebDAV 目录 / Audio Station 全库 / 飞牛曲库 / Subsonic 索引）
+    var scanPath: String = "—"
+    var scannedCount: Int = 0
+    var duration: TimeInterval = 0
+    var scannedAt: Date?
+    /// 实时扫描 / 本地缓存
+    var source: String = "尚未扫描"
+    var lastError: String?
+
+    var durationText: String {
+        duration <= 0 ? "—" : String(format: "%.2f 秒", duration)
+    }
+
+    var scannedAtText: String {
+        guard let date = scannedAt else { return "—" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: date)
+    }
+
+    /// 从用户填写的地址里只提取 scheme / host / port，丢弃 userinfo、路径与查询参数。
+    static func redactedHost(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return "—" }
+        if !value.contains("://") { value = "http://" + value }
+        guard let components = URLComponents(string: value),
+              let host = components.host, !host.isEmpty else { return "—" }
+        var result = (components.scheme ?? "http") + "://" + host
+        if let port = components.port { result += ":\(port)" }
+        return result
+    }
+}

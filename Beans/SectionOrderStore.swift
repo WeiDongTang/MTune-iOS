@@ -7,8 +7,8 @@ enum SectionOrderStore {
     static let homeKey = "beans.home.sectionOrder"
     static let profileKey = "beans.profile.sectionOrder"
 
-    /// 音乐库板块默认顺序
-    static let libraryDefaults = ["我的歌单", "最近播放", "本地音乐库"]
+    /// 音乐库板块默认顺序（v3.3.1 新增「NAS 曲库」；load 会自动补全新板块，不影响用户已保存的排序）
+    static let libraryDefaults = ["我的歌单", "最近播放", "本地音乐库", "NAS 曲库"]
     /// 主页板块默认顺序
     static let homeDefaults = ["每日推荐", "排行榜", "新碟上架", "歌手"]
     /// 我的界面板块默认顺序

@@ -56,6 +56,8 @@ final class NASService: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var lastError: String?
     @Published var isConnected = false
+    /// v3.3.1：列库诊断（只读展示，绝不含凭据）
+    @Published private(set) var diagnostics = NASDiagnostics()
 
     // 三个后端客户端，按服务类型 / 曲目类型分发
     private var synologyClient: NASClient
@@ -124,12 +126,18 @@ final class NASService: ObservableObject {
 
     /// 按服务类型连接 + 拉取全库。任一步失败都会给出明确中文原因并保留旧曲库。
     func connect(forceRefresh: Bool = false) async {
+        let started = Date()
+        beginScanDiagnostics()
         guard connection.isValid else {
             lastError = NASError.notConfigured.localizedDescription
+            finishScanDiagnostics(started: started, count: items.count,
+                                  error: lastError, source: "未配置")
             return
         }
         guard hasPassword else {
             lastError = "请先填写密码"
+            finishScanDiagnostics(started: started, count: items.count,
+                                  error: lastError, source: "缺密码")
             return
         }
         isLoading = true
@@ -158,14 +166,53 @@ final class NASService: ObservableObject {
             items = library
             isConnected = true
             persistCache()
+            finishScanDiagnostics(started: started, count: library.count,
+                                  error: nil, source: "实时扫描")
         } catch {
             lastError = error.localizedDescription
+            finishScanDiagnostics(started: started, count: items.count,
+                                  error: lastError, source: "扫描失败")
             // 会话类错误：清 sid / token，下次自动重新登录
             if case NASError.sessionExpired = error {
                 synologyClient.invalidateSession()
                 feiniuClient.update(config: connection)
                 subsonicClient.update(config: connection)
             }
+        }
+    }
+
+    // MARK: - 列库诊断（v3.3.1）
+
+    private func beginScanDiagnostics() {
+        diagnostics.providerTitle = connection.provider.shortTitle
+        diagnostics.hostDisplay = NASDiagnostics.redactedHost(connection.host)
+        diagnostics.scanPath = currentScanPath
+    }
+
+    private func finishScanDiagnostics(started: Date, count: Int,
+                                       error: String?, source: String) {
+        diagnostics.channel = activeChannel.rawValue
+        diagnostics.channelNote = channelNote
+        diagnostics.scanPath = currentScanPath
+        diagnostics.scannedCount = count
+        diagnostics.duration = Date().timeIntervalSince(started)
+        diagnostics.scannedAt = Date()
+        diagnostics.source = source
+        diagnostics.lastError = error
+    }
+
+    /// 本次实际扫描范围，用于回答「扫了哪里却 0 首」。
+    private var currentScanPath: String {
+        switch connection.provider {
+        case .synology:
+            if activeChannel == .webdav {
+                return "WebDAV 根目录 \(connection.musicRoot)（递归 4 层）"
+            }
+            return "Audio Station 全曲库（library=all）"
+        case .feiniu:
+            return "飞牛 /track/list（分页，每页 500，最多 40 页）"
+        case .subsonic:
+            return "OpenSubsonic \(connection.subsonicBasePath) 曲库索引"
         }
     }
 
@@ -223,5 +270,10 @@ final class NASService: ObservableObject {
         guard let data = try? Data(contentsOf: cacheURL),
               let cached = try? JSONDecoder().decode([NASItem].self, from: data) else { return }
         items = cached
+        diagnostics.providerTitle = connection.provider.shortTitle
+        diagnostics.hostDisplay = NASDiagnostics.redactedHost(connection.host)
+        diagnostics.scanPath = currentScanPath
+        diagnostics.scannedCount = cached.count
+        diagnostics.source = "本地缓存（上次扫描结果）"
     }
 }

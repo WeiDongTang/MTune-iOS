@@ -8,6 +8,7 @@ struct NASView: View {
 
     @State private var showSettings = false
     @State private var searchText = ""
+    @State private var diagnosticsExpanded = false
 
     private var filtered: [NASItem] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,27 +87,75 @@ struct NASView: View {
     }
 
     private var emptyLibrary: some View {
-        VStack(spacing: 16) {
-            if nas.isLoading {
-                ProgressView()
-                Text("正在连接 NAS 并扫描曲库…").font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                Image(systemName: "music.note.list")
-                    .font(.system(size: 48)).foregroundStyle(.secondary)
-                Text("曲库为空").font(.title3.bold())
-                if let err = nas.lastError {
-                    Text(err).font(.footnote).foregroundStyle(.red)
-                        .multilineTextAlignment(.center).padding(.horizontal, 28)
+        ScrollView {
+            VStack(spacing: 16) {
+                if nas.isLoading {
+                    ProgressView()
+                    Text("正在连接 NAS 并扫描曲库…").font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    Text("点右上角刷新重新扫描，或检查「NAS 连接」设置与服务类型。")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center).padding(.horizontal, 28)
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 48)).foregroundStyle(.secondary)
+                    Text("曲库为空").font(.title3.bold())
+
+                    // 四态可操作提示：不再笼统显示「曲库为空」
+                    VStack(spacing: 6) {
+                        Text(emptyHintTitle).font(.subheadline.bold())
+                            .multilineTextAlignment(.center)
+                        Text(emptyHintDetail).font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        if let err = nas.lastError {
+                            Text(err).font(.caption2)
+                                .foregroundStyle(.red)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .padding(.horizontal, 28)
+
+                    HStack(spacing: 12) {
+                        Button("重新扫描") { Task { await nas.refresh() } }
+                            .buttonStyle(.borderedProminent)
+                        Button("连接设置") { showSettings = true }
+                            .buttonStyle(.bordered)
+                    }
                 }
-                Button("重新扫描") { Task { await nas.refresh() } }
-                    .buttonStyle(.bordered)
+
+                diagnosticsSection
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyHintTitle: String {
+        if nas.lastError != nil { return "连接或列库未成功" }
+        switch nas.connection.provider {
+        case .synology:
+            return nas.activeChannel == .webdav ? "WebDAV 目录下没有找到歌曲" : "Audio Station 返回 0 首"
+        case .feiniu:
+            return "飞牛曲库返回 0 首"
+        case .subsonic:
+            return "OpenSubsonic 返回 0 首"
+        }
+    }
+
+    private var emptyHintDetail: String {
+        if nas.lastError != nil {
+            return "上面是服务端返回的原始错误。请展开下方「连接诊断」确认通道与地址，或点「连接设置」调整后重新扫描。"
+        }
+        switch nas.connection.provider {
+        case .synology:
+            if nas.activeChannel == .webdav {
+                return "当前走 WebDAV 通道，扫描目录是 \(nas.connection.musicRoot)。若音乐不在这个目录，请到「连接设置」修改「音乐根目录」；也可切换为「自动 / Audio Station」通道后重扫。"
+            }
+            return "请确认 DSM 已安装并启用 Audio Station、该账号已获套件授权，且套件内已完成媒体索引。也可在「连接设置」里切换到 WebDAV 通道重试。"
+        case .feiniu:
+            return "请确认飞牛已安装「音乐」应用、应用内已完成曲库扫描，且登录的是有音乐权限的账号。也可改用 OpenSubsonic（音桥）通用协议。"
+        case .subsonic:
+            return "请确认服务端已建立曲库索引、接口路径 \(nas.connection.subsonicBasePath) 正确，且账号具备浏览权限。"
+        }
     }
 
     private var libraryList: some View {
@@ -127,6 +176,10 @@ struct NASView: View {
                 Text("共 \(filtered.count) 首")
             }
 
+            Section {
+                diagnosticsSection
+            }
+
             if let err = nas.lastError {
                 Section {
                     Text(err).font(.footnote).foregroundStyle(.red)
@@ -135,6 +188,44 @@ struct NASView: View {
         }
         .listStyle(.insetGrouped)
         .refreshable { await nas.refresh() }
+    }
+
+    /// 常驻可折叠「连接诊断」：服务类型 / 脱敏地址 / 通道 / 扫描范围 / 首数 / 耗时 / 来源 / 原始错误。
+    private var diagnosticsSection: some View {
+        DisclosureGroup(isExpanded: $diagnosticsExpanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                diagRow("服务类型", nas.diagnostics.providerTitle)
+                diagRow("连接地址", nas.diagnostics.hostDisplay)
+                diagRow("当前通道", nas.diagnostics.channel)
+                diagRow("扫描范围", nas.diagnostics.scanPath)
+                diagRow("本次读取", "\(nas.diagnostics.scannedCount) 首")
+                diagRow("扫描耗时", nas.diagnostics.durationText)
+                diagRow("扫描时间", nas.diagnostics.scannedAtText)
+                diagRow("数据来源", nas.diagnostics.source)
+                if let err = nas.diagnostics.lastError {
+                    diagRow("原始错误", err)
+                }
+                Text(nas.diagnostics.channelNote)
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("诊断信息仅保留地址与端口，不含账号、密码或任何会话凭据。")
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 6)
+        } label: {
+            Label("连接诊断", systemImage: "stethoscope")
+                .font(.subheadline)
+        }
+    }
+
+    private func diagRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+                .frame(width: 68, alignment: .leading)
+            Text(value).font(.caption).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
     }
 
     private var channelBanner: some View {

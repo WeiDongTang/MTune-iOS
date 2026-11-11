@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.3.0（build 5）**。
+> 当前版本 **3.3.1（build 6）**。
 
 MTune 面向「音乐主要存在自家 NAS 里」的用户：装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
 v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（设备注册、反馈、公告与汽水音乐解析），
@@ -15,7 +15,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 
 | 能力 | 说明 |
 |---|---|
-| **多 NAS 服务** | 群晖 DSM、飞牛 NAS 原生音乐、OpenSubsonic / Subsonic 通用协议（含飞牛「音桥」、Navidrome、Airsonic 等），在「我的 → NAS 连接」里切换；v3.3 依 primuse 真实协议修复群晖 402 与飞牛鉴权，详见「NAS 连接」章节与源码 `Beans/NAS/` |
+| **多 NAS 服务** | 群晖 DSM、飞牛 NAS 原生音乐、OpenSubsonic / Subsonic 通用协议（含飞牛「音桥」、Navidrome、Airsonic 等），在「我的 → NAS 连接」里切换；「歌单 → NAS 曲库」浏览并播放歌曲（含连接诊断）；v3.3 依 primuse 真实协议修复群晖 402 与飞牛鉴权，详见「NAS 连接」章节与源码 `Beans/NAS/` |
 | **群晖三通道** | Audio Station（曲库/封面/歌词更全）/ WebDAV + File Station（官方 API 最稳）/ 自动探测降级；DSM 私有接口报错时自动回退 |
 | **成熟通用协议** | OpenSubsonic 用标准 `u/t/s/v/c/f` 认证（MD5 token，可选明文），`ping / search3 / getArtists / getAlbum / stream / getCoverArt` 全覆盖 |
 | **第三方音源** | LX Music 自定义音源脚本（仅换链）+ 可配置在线搜索 Provider；支持自定义源管理与音质选择 |
@@ -36,7 +36,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.mtune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `MTune`（`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`） |
-| 当前版本 | **3.3.0（build 5）** |
+| 当前版本 | **3.3.1（build 6）** |
 
 ### 安装
 
@@ -52,7 +52,16 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 
 ## 🔌 NAS 连接
 
-入口：**「我的」→「NAS 连接」**（右上角设置图标已取消，设置项已平铺进「我的」页）。
+**两个入口，用途不同**：
+
+| 入口 | 用途 |
+|---|---|
+| **「歌单」→「NAS 曲库」** | **看歌和播歌**。显示连接状态 / 通道 / 曲目数，点进去是完整曲库页：列表、曲库内搜索、下拉刷新、点歌播放、可折叠「连接诊断」 |
+| **「我的」→「NAS 连接」** | 纯设置：填地址 / 账号 / 密码、切换服务类型与群晖通道、修改 WebDAV 音乐根目录 |
+
+> v3.3.1 修复了「能登录却找不到歌曲」：完整曲库页此前已实现但从未挂到任何入口，
+> 本版在「歌单」页正式接入。曲库为空时会按服务类型给出可操作提示，
+> 「连接诊断」显示脱敏地址、当前通道、扫描范围、读取首数与原始错误，便于定位问题。
 
 当前内置三种服务类型，在「我的 → NAS 连接」里切换：**群晖 DSM**（三通道）、
 **飞牛 NAS 原生音乐**、**OpenSubsonic / Subsonic 通用协议**（覆盖 Navidrome、Airsonic、
