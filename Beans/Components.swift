@@ -945,22 +945,25 @@ private struct BeansDetailMiniPlayerModifier: ViewModifier {
 
 // MARK: - 封面图
 
-/// 固定尺寸的扫光骨架，占位期间不改变父布局尺寸。
+/// 固定尺寸的静态柔光骨架，占位期间不改变父布局尺寸。
+///
+/// 重要：这里曾经用 `withAnimation(.linear(duration: 1.5).repeatForever)` 驱动
+/// 横向扫光。搜索页热词骨架会同时创建 6 个实例，显式 repeatForever 事务会沿
+/// 视图树向上传播，令父级 ScrollView 的布局被持续动画化；实测表现为整页内容
+/// 以 1.5 秒为周期匀速上移约 26px 后瞬间跳回（「上下均匀循环飘动」）。
+/// `.animation(nil, value:)` 压不住显式事务，故从源头改为纯静态渐变。
 struct BeansShimmerSkeleton: View {
     var cornerRadius: CGFloat = 12
     var baseOpacity: Double = 0.12
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @State private var shimmerActive = false
 
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let height = proxy.size.height
-            let bandWidth = max(width * 0.6, 1)
             let baseColor = colorScheme == .dark ? Color.white : Color.black
-            let highlightColor = colorScheme == .dark ? Color.white : Color.white
+            let highlightColor = Color.white
 
             ZStack {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -970,35 +973,18 @@ struct BeansShimmerSkeleton: View {
                             .strokeBorder(baseColor.opacity(0.10), lineWidth: 0.6)
                     }
 
-                if reduceMotion {
-                    Color.clear
-                } else {
-                    LinearGradient(
-                        colors: [
-                            .clear,
-                            highlightColor.opacity(0.22),
-                            baseColor.opacity(0.08),
-                            .clear
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: bandWidth, height: height)
-                    .offset(x: shimmerActive ? width * 1.6 : -bandWidth)
-                    .onAppear {
-                        guard !shimmerActive else { return }
-                        withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
-                            shimmerActive = true
-                        }
-                    }
-                    .onDisappear {
-                        var transaction = Transaction()
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) {
-                            shimmerActive = false
-                        }
-                    }
-                }
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        highlightColor.opacity(0.10),
+                        baseColor.opacity(0.04),
+                        .clear
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: width, height: height)
+                .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }

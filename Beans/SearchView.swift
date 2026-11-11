@@ -484,6 +484,9 @@ struct SearchView: View {
             .beansScrollIndicatorsHidden()
             .beansScrollDismissesKeyboard()
         }
+        // 搜索页整页布局不允许被任何动画事务驱动：子视图（骨架、异步热词回包）
+        // 创建的显式事务会沿视图树传播，造成整页周期性上下飘动。
+        .transaction { $0.disablesAnimations = true }
     }
 
     private var legacyPageContent: some View {
@@ -512,6 +515,7 @@ struct SearchView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .transaction { $0.disablesAnimations = true }
     }
 
     private var legacyHeaderTitle: some View {

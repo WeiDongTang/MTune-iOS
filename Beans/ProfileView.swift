@@ -3,6 +3,14 @@ import UIKit
 import PhotosUI
 import UniformTypeIdentifiers
 
+/// 「我的」页顶部搜索框与内联设置区共享同一份查询状态。
+/// 两个 View 各自 @ObservedObject 指向单例，避免把 @Binding 穿透到
+/// SettingsView 的所有现有调用点（全屏设置页仍照常使用自己的搜索框）。
+final class SettingsSearchQuery: ObservableObject {
+    static let shared = SettingsSearchQuery()
+    @Published var text: String = ""
+}
+
 /// 自动下载新版 IPA 的结果
 enum DownloadOutcome {
     case success(fileName: String)
@@ -158,6 +166,8 @@ struct ProfileView: View {
     @State private var updateShareFileURL: URL?
     @State private var didRefreshProfileAccount = false
     @State private var showFeedback = false
+    @State private var showDownloadLibrary = false
+    @ObservedObject private var settingsQuery = SettingsSearchQuery.shared
     @State private var showAvatarPicker = false
     @State private var showProfileNameBackgroundPicker = false
     @AppStorage("beans.profile.customNickname") private var customNickname = ""
@@ -377,6 +387,8 @@ struct ProfileView: View {
                     } else {
                         header
                     }
+                    // 设置搜索框固定在「我的」标题正下方，不再夹在功能列表中间
+                    profileSearchField
                     customAvatarCard
                     featuresGrid
                     // 设置功能全部平铺：不再有右上角齿轮与二级设置页
@@ -439,6 +451,17 @@ struct ProfileView: View {
         }
         .sheet(isPresented: $showFeedback) {
             FeedbackSheet()
+                .environmentObject(theme)
+        }
+        // 「我的」页自身也持有账号面板：此前 userCard / 功能格点击
+        // showAccountHub 却没有挂载 sheet，导致「账号登录」点了没反应。
+        .sheet(isPresented: $showAccountHub) {
+            AccountHubSheet()
+                .environmentObject(auth)
+                .environmentObject(theme)
+        }
+        .sheet(isPresented: $showDownloadLibrary) {
+            DownloadLibraryView()
                 .environmentObject(theme)
         }
         .sheet(isPresented: $showAvatarPicker) {
@@ -850,6 +873,39 @@ struct ProfileView: View {
     }
 
     /// 功能宫格：常用功能统一整合排版
+    /// 常驻在「我的」标题下方的设置搜索框，与内联 SettingsView 共享查询状态。
+    private var profileSearchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.beansComment)
+            TextField("搜索设置", text: $settingsQuery.text)
+                .font(BeansFont.appFont(16, .medium))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !settingsQuery.text.isEmpty {
+                Button {
+                    settingsQuery.text = ""
+                    BeansHaptics.tap()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color.beansComment.opacity(0.7))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 48)
+        .background {
+            BeansGlass(shape: Capsule())
+        }
+        .overlay {
+            Capsule()
+                .strokeBorder(Color.beansLabel.opacity(0.08), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
     private var featuresGrid: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "我的功能")
@@ -857,9 +913,10 @@ struct ProfileView: View {
                 featureCell(icon: "clock.arrow.circlepath", title: "播放历史", subtitle: String(format: NSLocalizedString("最近播放 %d 首", comment: ""), player.history.count)) {
                     showHistory = true
                 }
-                featureCell(icon: hasVisibleAccountLogin ? "checkmark.seal.fill" : "globe", title: isEnglish ? "Accounts and Sign-in" : "账号与登录", subtitle: hasVisibleAccountLogin ? accountStatusLine : (isEnglish ? "Sign in to \(displayPlatformSummary)" : "登录 \(displayPlatformSummary)")) {
-                    BeansHaptics.tap()
-                    showAccountHub = true
+                // 「账号与登录」已由下方设置区的 accountSection 提供，且此前
+                // 这一格因 ProfileView 未挂 sheet 而点击无效，故移除重复项。
+                featureCell(icon: "square.and.arrow.down.on.square", title: "下载管理", subtitle: NSLocalizedString("查看、分享或删除已下载的歌曲", comment: "")) {
+                    showDownloadLibrary = true
                 }
             }
         }
@@ -1595,7 +1652,15 @@ struct SettingsView: View {
     @State private var disclaimerExpanded = false
     @State private var showFloatingImagePicker = false
     @State private var showTabVisibilitySettings = false
-    @State private var settingsSearchText = ""
+    @ObservedObject private var settingsQuery = SettingsSearchQuery.shared
+    /// 兼容既有读取点（settingsMatches / 清空按钮）；写入转发到共享单例。
+    private var settingsSearchText: String {
+        get { settingsQuery.text }
+        nonmutating set { settingsQuery.text = newValue }
+    }
+    private var settingsSearchBinding: Binding<String> {
+        Binding(get: { settingsQuery.text }, set: { settingsQuery.text = $0 })
+    }
     @State private var settingsContentReady = false
     @State private var runtimeEnvironmentExpanded = false
 
@@ -2089,7 +2154,8 @@ struct SettingsView: View {
     /// 设置分区集合。inline=true 时铺进「我的」页（外层已提供滚动与左右留白）
     private func settingsSections(inline: Bool) -> some View {
         VStack(alignment: .leading, spacing: inline ? 14 : 20) {
-            AnyView(settingsSearchField)
+            // 内联进「我的」页时搜索框已由外层放在标题下方，避免重复出现。
+            if !inline { AnyView(settingsSearchField) }
             AnyView(coreSettingsGroup)
             AnyView(dynamicWallpaperSettingsGroup)
             AnyView(playbackSettingsGroup)
@@ -2122,7 +2188,7 @@ struct SettingsView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Color.beansComment)
-            TextField("搜索设置", text: $settingsSearchText)
+            TextField("搜索设置", text: settingsSearchBinding)
                 .font(BeansFont.appFont(16, .medium))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -2284,9 +2350,8 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
                 BeansHaptics.select()
-                withAnimation(.easeInOut(duration: 0.22)) {
+                // 展开即时生效，不使用动画事务：避免菜单「从上到下飘出」。
                     audioQualityExpanded.toggle()
-                }
             } label: {
                 HStack(spacing: 12) {
                 Image(systemName: "waveform")
@@ -2404,10 +2469,12 @@ struct SettingsView: View {
                         .padding(.vertical, 6)
                     }
                     .buttonStyle(.plain)
+                    // 与「管理 / 导入音源」下方的横线保持完全一致的样式
+                    Divider().overlay(Color.beansComment.opacity(0.15))
                 }
                 .padding(.horizontal, 4)
                 .padding(.bottom, 14)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.identity)
                 .task(id: thirdPartyAudioQualityOptionsSignature) {
                     normalizeThirdPartyAudioQualitySelection()
                 }
@@ -2484,9 +2551,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
                 BeansHaptics.select()
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    platformExpanded.toggle()
-                }
+                platformExpanded.toggle()
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "checklist")
@@ -2513,7 +2578,7 @@ struct SettingsView: View {
                 PlatformPreferencePicker()
                     .padding(.horizontal, 4)
                     .padding(.bottom, 14)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.identity)
             }
         }
     }
@@ -2530,9 +2595,7 @@ struct SettingsView: View {
     private var dynamicWallpaperSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    dynamicWallpaperExpanded.toggle()
-                }
+                dynamicWallpaperExpanded.toggle()
                 BeansHaptics.tap()
             } label: {
                 HStack(spacing: 12) {
@@ -2853,9 +2916,7 @@ struct SettingsView: View {
             // 外观设置行：点击展开 / 收起全部外观设置
             Button {
                 BeansHaptics.select()
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    appearanceExpanded.toggle()
-                }
+                appearanceExpanded.toggle()
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "paintpalette.fill")
@@ -3659,9 +3720,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
                 BeansHaptics.select()
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    playbackExpanded.toggle()
-                }
+                playbackExpanded.toggle()
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "play.circle.fill")
@@ -3809,7 +3868,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 4)
             .padding(.bottom, 14)
-            .transition(.opacity.combined(with: .move(edge: .top)))
+            .transition(.identity)
             }
         }
     }
@@ -3847,13 +3906,13 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
                 BeansHaptics.select()
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    backupExpanded.toggle()
-                }
+                backupExpanded.toggle()
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "externaldrive.fill")
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.beansAmber)
+                        .frame(width: 28)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("备份与恢复")
                             .font(BeansFont.appFont(15))
@@ -4254,15 +4313,25 @@ struct SettingsView: View {
                 ) {
                     showFeedback = true
                 }
+                // 如实标注反馈去向：历史实现会提交到原作者后端，现已断网停用；
+                // 需按 docs/BACKEND_DEVELOPMENT_GUIDE.md 自建后端后才会真正上传。
+                Text(beansLocalized("反馈需连接自建后端；当前未连接任何服务器", "Feedback needs a self-hosted backend; no server connected."))
+                    .font(BeansFont.appFont(11))
+                    .foregroundStyle(Color.beansComment.opacity(0.85))
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 10)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             catalogDivider
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { disclaimerExpanded.toggle() }
+                    disclaimerExpanded.toggle()
                 } label: {
-                    HStack(spacing: 9) {
+                    HStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.beansAmber)
+                        .frame(width: 28)
                         Text("免责声明")
                         .font(BeansFont.appFont(14, .semibold))
                             .foregroundStyle(Color.beansLabel)
@@ -4294,9 +4363,7 @@ struct SettingsView: View {
     private var runtimeEnvironmentFooter: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    runtimeEnvironmentExpanded.toggle()
-                }
+                runtimeEnvironmentExpanded.toggle()
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "iphone.gen3")

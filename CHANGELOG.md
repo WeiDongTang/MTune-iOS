@@ -1,5 +1,44 @@
 # NasTune 更新日志
 
+## 3.2.0（2026-11-11）
+
+### 新增功能
+
+- **下载管理**（「我的 → 下载管理」）：下载文件统一保存到 `Documents/NasTuneDownloads`，
+  新增 `DownloadLibraryStore`（目录扫描 + JSON 索引合并，兼容批量下载遗留文件）与
+  `DownloadLibraryView`（列表 / 文件大小 / 日期 / 音质、逐首分享与删除、一键清空、总占用统计）。
+  单曲下载与批量下载现在都会自动登记，可再次分享或删除。
+- **全新 App 图标**：单个八分音符，深蓝紫渐变底 + 青→紫→粉霓虹渐变，现代简约扁平风，不照抄抖音。
+- **设置搜索框上移**：从功能列表中间移到「我的」标题正下方；通过共享
+  `SettingsSearchQuery` 让外层搜索框与内联设置区共用同一份查询状态，内联时不再重复渲染。
+- **后端开发指南补充 §5.0**：明确「问题反馈」的 UI 入口、完整调用链、历史原作者后端地址、
+  当前 `backendEnabled=false` 下点击提交的实际表现（不会上传任何数据），以及自建后端的恢复步骤。
+
+### 修复
+
+- **搜索页整页周期性上下飘动（第 3 次反馈，根治）**：用逐帧互相关量化确认位移为
+  匀速 -3px/帧（@10fps ≈ 30px/s）、约 26px 后瞬间跳回，自相关峰值 15 帧 = **1.5 秒周期**。
+  根因是 `BeansShimmerSkeleton` 的 `withAnimation(.linear(duration: 1.5).repeatForever)`：
+  搜索页热词骨架同时创建 6 个实例，显式 repeatForever 事务沿视图树传播，令父级
+  `ScrollView` 布局被持续动画化（`.animation(nil, value:)` 压不住显式事务）。
+  修复：骨架改为纯静态渐变；搜索页顶层 `.transaction { $0.disablesAnimations = true }`；
+  去掉 iOS 26 `Tab(role: .search)` 特殊布局；`tabBarMinimizeBehavior` 固定 `.never`
+  （播放中 `.onScrollDown` 会反复改变 safeArea 与内容区高度）。
+- **设置展开菜单从上往下飘出**：8 处 `withAnimation(.easeInOut) { expanded.toggle() }`
+  改为即时赋值，3 处 `.transition(.opacity.combined(with: .move(edge: .top)))` 改为 `.identity`。
+- **重复且无效的账号登录**：删除「我的功能」里与设置区重复的「账号与登录」格
+  （`ProfileView` 从未为 `showAccountHub` 挂载 sheet，导致点击无反应）；给 `ProfileView`
+  补上 `AccountHubSheet` 弹层，头像卡片入口同样恢复可用。
+- **底部菜单对齐**：「备份与恢复」「免责声明」图标统一 `.frame(width: 28)` 与 spacing 12，
+  与其他菜单项文字左边缘一致。
+- **NAS 连接横线**：在「音源与音质」的 NAS 连接下补一条与「管理 / 导入音源」下方完全一致的
+  `Divider().overlay(Color.beansComment.opacity(0.15))`。
+- 修正 `FEATURES.md` 里残留的旧入口文案「设置 → 音源与音质 → 群晖 NAS 连接与曲库」。
+
+### 其他
+
+- 版本号 3.2.0（build 4）；README / FEATURES / VERSIONING / 内置更新日志同步更新。
+
 ## 3.1.0（2026-11-11）
 
 ### 新增功能

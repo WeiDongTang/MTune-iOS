@@ -2,7 +2,7 @@
 
 > 目标读者：需要为 NasTune iOS App 编写**配套后台服务**的开发者 / AI Coding Agent。
 > 本文所有接口、字段名、鉴权方式、云控参数均**逐行核对自当前工程源码**，可直接作为实现契约使用。
-> 适用版本：NasTune 3.1.0（基于 Beans-Music 低系统分支重构）。
+> 适用版本：NasTune 3.2.0（基于 Beans-Music 低系统分支重构）。
 >
 > **重要前提**：当前 App 内后端总开关 `backendEnabled = false`，所有网络出口被统一闸门 `performRequest` 拦截，
 > 且地址指向 RFC 2606 保留域名 `backend.invalid`（永不解析）。本指南描述的是「**原项目后端具备的能力**」+
@@ -220,7 +220,7 @@ if let badgeStyle = response.exclusiveBadgeStyle {
 | `device_name` | `iPhone` | `UIDevice.current.model` |
 | `system` | `iOS 26.1` | 系统名 + 版本 |
 | `system_version` | `26.1` | 系统版本 |
-| `app_version` | `3.1.0` | `UpdateChecker.currentVersion` |
+| `app_version` | `3.2.0` | `UpdateChecker.currentVersion` |
 | `app_build` | `3` | `CFBundleVersion` |
 | `listening_seconds` | `12345` | 累计听歌秒数（取整） |
 | `listening_play_count` | `678` | 累计播放次数 |
@@ -280,6 +280,29 @@ if let badgeStyle = response.exclusiveBadgeStyle {
 
 ## 5. 反馈接口
 
+### 5.0 「我的 → 问题反馈」到底提交到哪里？（结论 + 现状）
+
+这是最容易被误解的一条链路，逐行核对源码后的完整结论如下：
+
+| 项目 | 结论 |
+|---|---|
+| App 内入口 | 「我的」页平铺设置 → 支持与服务 → **问题反馈**（`ProfileView.settingsSupportSection` → `settingsSupportButton` → `showFeedback = true`）→ `FeedbackSheet` |
+| 提交调用链 | `FeedbackSheet.submit()` → `DeviceReporter.shared.submitFeedback(phoneModel:phoneSystem:problem:attachmentURLs:)` → `postMultipart(to: endpoint(for: "feedback"))` → `performRequest(_:)` |
+| 历史去向 | **原作者自建后端**：`http://189.24.78.193/beans/feedback`（`multipart/form-data`，携带 `devicePayload()` 设备码、机型、系统、问题描述与附件）。也就是说，**是的，原实现会把反馈内容上传到原作者的后台服务器** |
+| 当前状态（v3.0 起） | 该 IP 已在源码中全部清零，地址改为占位域名 `https://backend.invalid/beans`；`DeviceReporter.backendEnabled = false`，所有网络出口统一经 `performRequest` 闸门拦截 |
+| 点击提交会发生什么 | `performRequest` 直接抛 `BackendRequestError.server("后端服务已停用，此功能暂不可用。")`，`FeedbackSheet` 把该文案显示在错误位；**不会向任何服务器发送任何数据，也不会产生新的本地反馈记录**（`history.record` 只在提交成功后执行） |
+| 关联接口 | `fetchFeedbackHistory()`（GET `feedback/mine`）、`deleteMyFeedback(feedbackID:)`（DELETE `feedback/mine/<id>`）、`receiveServerReplies`（心跳回包里的 `feedback_replies`）同样被闸门拦截 |
+| 隐私说明 | 设备码 `DeviceIdentity.userID` / `publicID` 均为**本地生成**（见 §2），但历史上会随 register / heartbeat / feedback 上报给原作者后端；现已完全断网 |
+
+**自建后端后如何恢复这条链路**：
+
+1. 按 §5.1–5.3 实现三个端点，并按 §9 建立 `feedback` / `feedback_replies` 表；
+2. 把 `DeviceReporter` 中两处占位地址改为自己的服务根地址；
+3. 将 `backendEnabled` 置为 `true`（`performRequest` 闸门、`startHeartbeatIfNeeded`、`reportLaunch` 会同时恢复）；
+4. 按 §10 清单补齐鉴权与隐私政策；按 §11 联调「提交带附件反馈 → 列表 → 回复 → 删除」。
+
+> 与后端无关的功能：**下载管理**（文件存本机 `Documents/NasTuneDownloads`）、**NAS 连接**（群晖 / 飞牛 / OpenSubsonic，直连用户自己的 NAS）、主题与播放设置，均为纯本地或局域网行为，不经过任何后端。
+
 ### 5.1 `POST /beans/feedback` — 提交反馈
 
 - `Content-Type: multipart/form-data`。
@@ -332,7 +355,7 @@ if let badgeStyle = response.exclusiveBadgeStyle {
 {
   "user_id":"...", "public_user_id":"5201314", "device_model":"iPhone15,3",
   "device_name":"iPhone", "system_name":"iOS", "system_version":"26.1",
-  "app_version":"3.1.0", "app_build":"3", "last_seen_at":"...",
+  "app_version":"3.2.0", "app_build":"4", "last_seen_at":"...",
   "enabled":true, "changed_at":"..."
 }
 ```

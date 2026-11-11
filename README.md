@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.1.0（build 3）**。
+> 当前版本 **3.2.0（build 4）**。
 
 NasTune 面向「音乐主要存在自家 NAS 里」的用户：它不依赖任何在线账号或作者服务器，
 所有连接信息只保存在本机；装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
@@ -17,9 +17,9 @@ NasTune 面向「音乐主要存在自家 NAS 里」的用户：它不依赖任�
 | **群晖三通道** | Audio Station（曲库/封面/歌词更全）/ WebDAV + File Station（官方 API 最稳）/ 自动探测降级；DSM 私有接口报错时自动回退 |
 | **成熟通用协议** | OpenSubsonic 用标准 `u/t/s/v/c/f` 认证（MD5 token，可选明文），`ping / search3 / getArtists / getAlbum / stream / getCoverArt` 全覆盖 |
 | **第三方音源** | LX Music 自定义音源脚本（仅换链）+ 可配置在线搜索 Provider；支持自定义源管理与音质选择 |
-| **下载** | 音质可选，直链 TTL 失效自动重解析，下载到本地；设置项持久化 |
+| **下载与管理** | 音质可选，直链 TTL 失效自动重解析；「我的 → 下载管理」可查看 / 分享 / 删除已下载歌曲、一键清空 |
 | **完整播放体验** | 专门播放页、可拖动 mini 播放条、队列、锁屏/控制中心、倍速、收藏、CarPlay |
-| **主题与外观** | 明/暗/跟随系统、动态壁纸、深色红调 UI、现代简约扁平化 App 图标（音符 + 声波） |
+| **主题与外观** | 明/暗/跟随系统、动态壁纸、深色红调 UI、单音符霓虹渐变 App 图标（现代简约扁平） |
 | **iPad / CarPlay** | iPad 侧边栏三栏布局、横竖屏；CarPlay 模板 |
 | **隐私优先** | 所有后端默认停用，不连任何作者服务器；设备 ID 纯本地生成；自建后端为可选 |
 
@@ -34,7 +34,7 @@ NasTune 面向「音乐主要存在自家 NAS 里」的用户：它不依赖任�
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.nastune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `NasTune`（`NasTune.xcodeproj` / `NasTune.app` / `CFBundleName=NasTune`） |
-| 当前版本 | **3.1.0（build 3）** |
+| 当前版本 | **3.2.0（build 4）** |
 
 ### 安装
 
@@ -121,7 +121,7 @@ CI 通过 `.github/workflows/build-unsigned-ipa.yml` 自动完成以上步骤，
 | 文档 | 内容 |
 |---|---|
 | `README.md` | 本文件（项目概览 / 安装 / NAS 接入） |
-| `docs/BACKEND_DEVELOPMENT_GUIDE.md` | **自建后端开发指南**（接口契约 / 云控 / 数据库 / 安全） |
+| `docs/BACKEND_DEVELOPMENT_GUIDE.md` | **自建后端开发指南**（接口契约 / 云控 / 数据库 / 安全；§5.0 含「问题反馈」去向说明） |
 | `CHANGELOG.md` | 版本变更记录 |
 | `FEATURES.md` | 功能清单 |
 | `VERSIONING.md` | 版本号与发版规则 |
@@ -138,7 +138,7 @@ CI 通过 `.github/workflows/build-unsigned-ipa.yml` 自动完成以上步骤，
 - **未验证**：SwiftUI 弹层与手势在真机上的表现、主题视觉、权限弹窗时机、三种 NAS 服务对真实设备的连通性、飞牛原生 API 各固件版本字段差异、CarPlay 实机。
 
 **编译通过 ≠ 运行期无误**。装机后请重点验证：
-「我的 → NAS 连接」各服务类型能否登录并列库、播放与下载、页面切换无抖动、设置项是否都能操作。
+「我的 → NAS 连接」各服务类型能否登录并列库、播放与下载；反复在「我的 ↔ 搜索」间切换确认页面不再上下飘动；展开任意设置分组确认菜单即时出现；下载一首歌后在「下载管理」里分享与删除。
 
 ---
 

@@ -73,7 +73,8 @@ struct SongDownloadProgress: Equatable {
 
 // MARK: - 歌曲下载
 
-/// 下载歌曲到临时目录（不自动保存到本地）：下载完成后交给播放页弹原生分享，由用户自行选择保存或转发
+/// 下载歌曲到 App 的持久下载目录（Documents/NasTuneDownloads）。
+/// 完成后同时弹原生分享，并登记到「我的 → 下载管理」，用户可随时再次分享或删除。
 @MainActor
 final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
@@ -168,9 +169,8 @@ final class DownloadManager: ObservableObject {
                 continue
             }
 
-            // 3) 保存到临时目录（不占用户存储；分享面板自带「存储到文件 / 转发」选项）
-            let dir = destinationDirectory ?? FileManager.default.temporaryDirectory
-                .appendingPathComponent("NasTuneShare", isDirectory: true)
+            // 3) 保存到下载管理目录（分享面板仍自带「存储到文件 / 转发」选项）
+            let dir = destinationDirectory ?? DownloadLibraryStore.shared.downloadsDirectory
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let safeName = "\(song.name) - \(song.artists)"
                 .replacingOccurrences(of: "/", with: "-")
@@ -194,6 +194,8 @@ final class DownloadManager: ObservableObject {
                 "下载成功：\(song.name) 平台=\(song.source.rawValue) 请求音质=\(quality.rawValue) 实际音质=\(actualQuality.rawValue) 降级=\(downgraded ? "是" : "否") 地址=\(safeURLSummary(resolved.url))",
                 level: .info
             )
+            // 登记到下载管理（歌名 / 艺人 / 音质 / 文件大小），供查看、分享、删除
+            DownloadLibraryStore.shared.register(url: dest, song: song, quality: actualQuality)
             return .success(
                 DownloadResult(
                     url: dest,

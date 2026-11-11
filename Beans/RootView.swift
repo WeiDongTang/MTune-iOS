@@ -691,7 +691,7 @@ struct RootView: View {
                 nativeTabLabel(.profile)
             }
 
-            Tab(value: .search, role: .search) {
+            Tab(value: .search) {
                 SearchView()
             } label: {
                 nativeTabLabel(.search)
@@ -699,7 +699,9 @@ struct RootView: View {
 
         }
         .tint(Color.beansAmber)
-        .tabBarMinimizeBehavior(isPadLandscape || player.currentSong == nil ? .never : .onScrollDown)
+        // 播放中启用 .onScrollDown 会让 iOS 26 在 contentOffset 变化时反复
+        // 最小化/恢复标签栏，进而改变 safeAreaInset 与整页内容高度（上下飘动）。
+        .tabBarMinimizeBehavior(.never)
         .toolbarBackground(.hidden, for: .tabBar)
         .background(Color.clear)
     }
@@ -740,7 +742,7 @@ struct RootView: View {
             }
 
             if tabVisibility.search {
-                Tab(value: .search, role: .search) {
+                Tab(value: .search) {
                     SearchView()
                 } label: {
                     nativeTabLabel(.search)
@@ -749,7 +751,9 @@ struct RootView: View {
 
         }
         .tint(Color.beansAmber)
-        .tabBarMinimizeBehavior(isPadLandscape || player.currentSong == nil ? .never : .onScrollDown)
+        // 播放中启用 .onScrollDown 会让 iOS 26 在 contentOffset 变化时反复
+        // 最小化/恢复标签栏，进而改变 safeAreaInset 与整页内容高度（上下飘动）。
+        .tabBarMinimizeBehavior(.never)
         .toolbarBackground(.hidden, for: .tabBar)
         .background(Color.clear)
     }
