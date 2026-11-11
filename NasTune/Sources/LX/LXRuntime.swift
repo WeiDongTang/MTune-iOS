@@ -1,7 +1,7 @@
 #if !NASTUNE_APPSTORE
 
 import Foundation
-import JavaScriptCore
+@preconcurrency import JavaScriptCore
 
 // MARK: - LX 音源脚本运行时（JavaScriptCore 宿主）
 /// 复刻洛雪音乐自定义音源的 globalThis.lx 事件协议。
@@ -10,6 +10,17 @@ import JavaScriptCore
 /// 并发契约：JSContext/JSValue 不是 Sendable，本类所有脚本调用都收敛到私有串行队列
 /// `queue` 上执行；跨 actor 只传递纯值参数与 CheckedContinuation，故声明 @unchecked Sendable。
 final class LXRuntime: @unchecked Sendable {
+
+    /// JSContext / JSValue 非 Sendable。用显式 @unchecked Sendable 的盒子承载，
+    /// 保证跨并发闭包只传递该盒子，且盒内对象只在私有串行队列 `queue` 上访问。
+    private final class JSInvocationBox: @unchecked Sendable {
+        let context: JSContext?
+        let handler: JSValue?
+        init(context: JSContext?, handler: JSValue?) {
+            self.context = context
+            self.handler = handler
+        }
+    }
 
     enum RuntimeError: LocalizedError {
         case contextUnavailable
@@ -54,12 +65,10 @@ final class LXRuntime: @unchecked Sendable {
     func getMusicUrl(source: String, songId: String, quality: String,
                      timeout: TimeInterval = 12) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
-            // 在并发闭包外取出 JS 对象，避免闭包捕获非 Sendable 的 self。
-            // JSContext/JSValue 由串行队列保护，仅在该队列上使用。
-            let ctx = self.context
-            let handler = self.musicUrlHandler
+            // 在 @Sendable 闭包外把 JS 对象装进 Sendable 盒子，闭包只捕获盒子与纯值参数。
+            let box = JSInvocationBox(context: self.context, handler: self.musicUrlHandler)
             queue.async {
-                guard ctx != nil, let handler = handler else {
+                guard box.context != nil, let handler = box.handler else {
                     continuation.resume(throwing: RuntimeError.noMusicUrlHandler)
                     return
                 }

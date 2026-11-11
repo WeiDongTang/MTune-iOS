@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .allowBluetooth])
+            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .allowBluetoothHFP])
             try session.setActive(true)
         } catch {
             NSLog("NasTune: audio session setup failed: \(error.localizedDescription)")
