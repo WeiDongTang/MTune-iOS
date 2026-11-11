@@ -18,6 +18,7 @@ final class PlayerEngine: ObservableObject {
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var resolution: ResolutionState = .idle
     @Published private(set) var quality: MusicQuality = .flac
+    @Published private(set) var playbackRate: Double = 1.0
     @Published var isNowPlayingPresented: Bool = false
     @Published var isQueuePresented: Bool = false
 
@@ -105,6 +106,7 @@ final class PlayerEngine: ObservableObject {
             return
         }
         player.play()
+        player.rate = Float(playbackRate)
         isPlaying = true
         updateNowPlaying()
     }
@@ -136,6 +138,13 @@ final class PlayerEngine: ObservableObject {
         Task { await loadCurrent() }
     }
 
+    /// 倍速播放（播放页芯片可选 0.5x ~ 2.0x）
+    func setRate(_ rate: Double) {
+        playbackRate = min(2.0, max(0.5, rate))
+        if isPlaying { player.rate = Float(playbackRate) }
+        updateNowPlaying()
+    }
+
     /// 第三方源解析失败后的「行内重试」：清缓存重新解析
     func retryCurrent() {
         if let ref = current?.ref { resolver.invalidate(ref) }
@@ -155,6 +164,7 @@ final class PlayerEngine: ObservableObject {
             apply(playback, for: track)
             resolution = .ready(playback)
             player.play()
+            player.rate = Float(playbackRate)
             isPlaying = true
             updateNowPlaying()
 
@@ -175,11 +185,11 @@ final class PlayerEngine: ObservableObject {
             guard generation == loadGeneration else { return }
             resolution = .failed(error.localizedDescription)
             isPlaying = false
-            // 自动跳过失效曲目，不让第三方源拖垮整条队列
-            if currentIndex + 1 < queue.count {
-                resolution = .fallback(source: track.sourceID, reason: "解析失败，已跳过")
-                next()
-            }
+            player.pause()
+            // v2.4：不再自动跳过整条队列。此前失败即 next() 会把 .failed 瞬间
+            // 覆盖成 .fallback，并一首接一首跳完，用户只看到「无法播放」、
+            // 既看不到原因也点不到重试。现在停在当前曲目，由播放页给出
+            // 明确错误 + 「重试」按钮（retryCurrent 会清缓存重新换链）。
         }
     }
 
@@ -226,6 +236,22 @@ final class PlayerEngine: ObservableObject {
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in Task { @MainActor in self?.next() } }
+            .store(in: &cancellables)
+
+        // v2.4：直链过期时 AVFoundation 会静默加载失败（403 + HTML），
+        // 但此前 isPlaying 已被置 true、界面显示「播放中」却没声音。
+        // 这里把底层失败显式反映到 UI，并提示可重新换链。
+        NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                let reason = err?.localizedDescription ?? "音频加载失败"
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    self.isPlaying = false
+                    self.resolution = .failed("播放失败：\(reason)（直链可能已过期，点「重试」重新换链）")
+                }
+            }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: .ntRemotePlay)

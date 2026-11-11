@@ -22,7 +22,14 @@ final class LXRuntime: @unchecked Sendable {
 
     struct Resolved {
         let url: URL
+        let headers: [String: String]
         let sourceName: String
+    }
+
+    /// 单个脚本一次换链的原始结果（URL + 脚本声明的防盗链头）
+    private struct RawLink {
+        let url: URL
+        let headers: [String: String]
     }
 
     enum RuntimeError: LocalizedError {
@@ -89,9 +96,9 @@ final class LXRuntime: @unchecked Sendable {
     private final class CompletionGuard: @unchecked Sendable {
         private let lock = NSLock()
         private var finished = false
-        private let body: (Result<URL, Error>) -> Void
-        init(_ body: @escaping (Result<URL, Error>) -> Void) { self.body = body }
-        func finish(_ result: Result<URL, Error>) {
+        private let body: (Result<RawLink, Error>) -> Void
+        init(_ body: @escaping (Result<RawLink, Error>) -> Void) { self.body = body }
+        func finish(_ result: Result<RawLink, Error>) {
             lock.lock()
             guard !finished else { lock.unlock(); return }
             finished = true
@@ -200,9 +207,9 @@ final class LXRuntime: @unchecked Sendable {
         var lastError: Error = RuntimeError.noRequestHandler
         for box in candidates {
             do {
-                let url = try await invoke(box: box, source: source, songId: songId,
-                                           quality: quality, timeout: timeout)
-                return Resolved(url: url, sourceName: box.name)
+                let link = try await invoke(box: box, source: source, songId: songId,
+                                            quality: quality, timeout: timeout)
+                return Resolved(url: link.url, headers: link.headers, sourceName: box.name)
             } catch {
                 lastError = error
             }
@@ -219,11 +226,11 @@ final class LXRuntime: @unchecked Sendable {
 
     // MARK: 单个脚本的一次调用（带超时，避免坏脚本阻塞自动切换）
     private func invoke(box: ScriptBox, source: String, songId: String,
-                        quality: String, timeout: TimeInterval) async throws -> URL {
+                        quality: String, timeout: TimeInterval) async throws -> RawLink {
         try await withCheckedThrowingContinuation { continuation in
             let guardBox = CompletionGuard { result in
                 switch result {
-                case .success(let url): continuation.resume(returning: url)
+                case .success(let link): continuation.resume(returning: link)
                 case .failure(let error): continuation.resume(throwing: error)
                 }
             }
@@ -260,18 +267,65 @@ final class LXRuntime: @unchecked Sendable {
                             error.toString() ?? "未知错误")))
                         return
                     }
-                    let str = value?.toString()
-                    if let str = str, let url = URL(string: str), url.scheme != nil,
-                       !str.isEmpty, !str.hasPrefix("undefined"), !str.hasPrefix("[object") {
-                        guardBox.finish(.success(url))
+                    guard let value = value, !value.isNull, !value.isUndefined else {
+                        guardBox.finish(.failure(RuntimeError.scriptFailed("脚本返回空值")))
+                        return
+                    }
+                    // 官方协议通常返回 URL 字符串；部分音源返回
+                    // { url, headers } 对象携带防盗链头（Referer / User-Agent / Cookie）。
+                    // v2.4 起两种都支持，并把 headers 透传给播放与下载链路。
+                    if let link = LXRuntime.parseLink(value) {
+                        guardBox.finish(.success(link))
                     } else {
                         guardBox.finish(.failure(RuntimeError.scriptFailed(
-                            "脚本未返回有效播放链接：\(str ?? "空")")))
+                            "脚本未返回有效播放链接：\(value.toString() ?? "空")")))
                     }
                 }
                 fn.call(withArguments: [payload, callback as Any])
             }
         }
+    }
+
+    // MARK: 换链结果解析（字符串 / 对象 / 防盗链头）
+    private static func parseLink(_ value: JSValue) -> RawLink? {
+        if value.isString, let str = value.toString() {
+            guard let url = normalizedURL(str) else { return nil }
+            return RawLink(url: url, headers: [:])
+        }
+        if value.isObject, let raw = value.toDictionary() {
+            let dict = lxStringDict(raw)
+            var urlString: String?
+            for key in ["url", "link", "musicUrl", "src", "data"] {
+                if let s = dict[key] as? String, !s.isEmpty { urlString = s; break }
+            }
+            var headers: [String: String] = [:]
+            for key in ["headers", "header", "requestHeaders"] {
+                let h = lxStringDict(dict[key])
+                for (k, v) in h { headers[k] = "\(v)" }
+            }
+            if let s = urlString, let url = normalizedURL(s) {
+                return RawLink(url: url, headers: headers)
+            }
+            if !headers.isEmpty, let s = value.toString(), let url = normalizedURL(s) {
+                return RawLink(url: url, headers: headers)
+            }
+        }
+        if let s = value.toString(), let url = normalizedURL(s) {
+            return RawLink(url: url, headers: [:])
+        }
+        return nil
+    }
+
+    /// 统一收敛成 https：网易云签名直链 http/https 均可访问，
+    /// 但 http 在 iOS 上受 ATS 与运营商劫持影响更大，且实测 https 同样返回 200。
+    private static func normalizedURL(_ raw: String) -> URL? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, !s.hasPrefix("undefined"), !s.hasPrefix("[object"),
+              s.hasPrefix("http://") || s.hasPrefix("https://") else { return nil }
+        var comps = URLComponents(string: s)
+        if comps?.scheme == "http" { comps?.scheme = "https" }
+        guard let url = comps?.url, url.host != nil else { return nil }
+        return url
     }
 
     // MARK: - globalThis.lx 宿主环境（每个 context 独立一套）

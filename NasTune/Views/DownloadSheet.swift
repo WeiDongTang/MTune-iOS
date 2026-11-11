@@ -99,6 +99,9 @@ struct DownloadSheet: View {
                         }
                         let chosenQuality = quality
                         let chosenDestination = destination
+                        // 记住本次选择，下次打开下载弹窗 / 重启 App 后仍是这个音质和落点
+                        settings.defaultQuality = chosenQuality
+                        settings.defaultDestination = chosenDestination
                         Task {
                             await downloads.start(track: track,
                                                   quality: chosenQuality,
@@ -134,6 +137,12 @@ struct DownloadSheet: View {
             }
             destination = settings.defaultDestination
             confirmed = downloads.rightsConfirmed
+        }
+        .onChange(of: quality) { value in
+            if qualities.contains(value) { settings.defaultQuality = value }
+        }
+        .onChange(of: destination) { value in
+            settings.defaultDestination = value
         }
     }
 

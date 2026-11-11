@@ -97,6 +97,22 @@ extension AuthResourceLoader: URLSessionDataDelegate {
         let targets = pending.filter { $0.value === dataTask }.map { $0.key }
         lock.unlock()
 
+        // v2.4：403 / 404 等错误响应不能当音频喂给 AVFoundation，
+        // 否则播放器会长时间卡在「缓冲中」而不报错。
+        if let http = response as? HTTPURLResponse,
+           !(200..<300).contains(http.statusCode) {
+            lock.lock()
+            for key in targets { pending.removeValue(forKey: key) }
+            lock.unlock()
+            let error = NSError(
+                domain: "cn.nastune.resourceloader", code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey:
+                    "音频直链返回 HTTP \(http.statusCode)（签名可能已过期）"])
+            for loadingRequest in targets { loadingRequest.finishLoading(with: error) }
+            completionHandler(.cancel)
+            return
+        }
+
         for loadingRequest in targets {
             if let http = response as? HTTPURLResponse {
                 let info = loadingRequest.contentInformationRequest

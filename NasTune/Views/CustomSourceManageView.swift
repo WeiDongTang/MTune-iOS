@@ -26,6 +26,10 @@ struct CustomSourceManageView: View {
     @State private var loadedOK = false
     @State private var diagnostics: [String] = []
     @State private var declaredPlatforms = ""
+    // v2.4：per-row 刷新状态与操作结果（此前刷新按钮点了完全没反馈，
+    // 网络请求挂起时看起来就是「无反应」）
+    @State private var refreshingID: String?
+    @State private var actionMessage: String?
 
     private var allowedTypes: [UTType] {
         [UTType(filenameExtension: "js") ?? .plainText, .plainText, .text]
@@ -112,7 +116,25 @@ struct CustomSourceManageView: View {
             // MARK: 自动切换音源
             Section {
                 Toggle("自动切换音源", isOn: $settings.autoSwitchSource)
-                    .onChange(of: settings.autoSwitchSource) { _ in applySources() }
+                    .onChange(of: settings.autoSwitchSource) { enabled in
+                        applySources()
+                        actionMessage = enabled
+                            ? "已开启：解析失败时依次尝试其余 \(max(0, loadedCount - 1)) 个已启用音源"
+                            : "已关闭：只使用第一个已启用音源，不再自动换源"
+                    }
+                HStack {
+                    Text("当前生效策略")
+                    Spacer()
+                    Text(settings.autoSwitchSource
+                         ? "依次尝试 \(loadedCount) 个源"
+                         : "仅用首个源")
+                        .font(.ntCap2).foregroundColor(NT.ink2)
+                }
+                if loadedCount <= 1 {
+                    Text("目前只装载了 1 个音源，开关在「能否切换」上看不出差别；导入第 2 个源后即可看到换源效果。")
+                        .font(.ntCap2).foregroundColor(NT.ink3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } header: {
                 Text("播放策略")
             } footer: {
@@ -147,13 +169,18 @@ struct CustomSourceManageView: View {
                         .font(.ntCap2).foregroundColor(NT.amber)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let actionMessage = actionMessage {
+                    Text(actionMessage)
+                        .font(.ntCap2).foregroundColor(NT.brand)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let message = store.lastMessage {
-                    Text(message).font(.ntCap2).foregroundColor(NT.brand)
+                    Text(message).font(.ntCap2).foregroundColor(NT.ink2)
                 }
             } header: {
                 Text("状态")
             } footer: {
-                Text("导入、启用、删除或刷新后会立即重新装载脚本，无需重启 App。脚本按 LX Music 官方协议注册 request 事件；装载失败时上方会显示具体原因。点右上角 ↻ 可手动重新装载。")
+                Text("导入、启用、删除或刷新后会立即重新装载脚本，无需重启 App。脚本按 LX Music 官方协议注册 request 事件；装载失败时上方会显示具体原因。点右上角 ↻ 可手动重新装载，点源卡片右侧 ↻ 可从原 URL 拉取新版本。")
             }
         }
         .listStyle(.insetGrouped)
@@ -168,6 +195,7 @@ struct CustomSourceManageView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     applySources()
+                    actionMessage = "已重新装载 \(loadedCount) 个脚本"
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -217,18 +245,22 @@ struct CustomSourceManageView: View {
 
             Spacer(minLength: 2)
 
-            // 刷新（仅 URL 源）
-            if source.isURLSource {
-                Button {
-                    Task { await refresh(source) }
-                } label: {
+            // 刷新：v2.4 对所有源都提供入口（本地源给出明确提示），
+            // 加旋转状态 + 结果反馈，避免「点了没反应」
+            Button {
+                Task { await refresh(source) }
+            } label: {
+                if refreshingID == source.id {
+                    ProgressView().frame(width: 18, height: 18)
+                } else {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .foregroundColor(NT.playing)
+                        .foregroundColor(source.isURLSource ? NT.brand : NT.ink3)
                 }
-                .buttonStyle(.plain)
-                .frame(width: NT.touchMin, height: NT.touchMin)
-                .accessibilityLabel("刷新 \(source.name)")
             }
+            .buttonStyle(.plain)
+            .disabled(refreshingID != nil)
+            .frame(width: NT.touchMin, height: NT.touchMin)
+            .accessibilityLabel("刷新 \(source.name)")
             // 编辑
             Button {
                 editName = source.name
@@ -305,6 +337,8 @@ struct CustomSourceManageView: View {
                     Button("保存") {
                         store.update(source, name: editName, boundURL: editURL)
                         editing = nil
+                        applySources()
+                        actionMessage = "音源信息已保存并重新装载"
                     }
                 }
             }
@@ -327,11 +361,22 @@ struct CustomSourceManageView: View {
 
     private func refresh(_ source: LXCustomSource) async {
         errorMessage = nil
+        actionMessage = nil
+        guard source.isURLSource else {
+            actionMessage = "「\(source.name)」是本地导入的源，未绑定脚本 URL；点编辑按钮绑定一次 URL 后即可刷新"
+            return
+        }
+        refreshingID = source.id
+        defer { refreshingID = nil }
         do {
             try await store.refresh(source)
+            // 刷新后强制重载运行时，确保新脚本立刻生效，而不是只更新了卡片文字
             applySources()
+            let updated = store.sources.first { $0.id == source.id }
+            actionMessage = "「\(updated?.name ?? source.name)」已刷新到 v\(updated?.version ?? source.version)，并已重新装载"
         } catch {
-            errorMessage = error.localizedDescription
+            actionMessage = "刷新失败：\(error.localizedDescription)"
+            errorMessage = actionMessage
         }
     }
 

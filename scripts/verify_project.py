@@ -129,6 +129,7 @@ EXPECTED = {
     'NetworkMonitor','LocalNetworkProbe','OnboardingView',
     'CustomSourceStore','LXCustomSource','SourceImportError','CustomSourceManageView',
     'OnlineSearchProvider','OnlineSearchClient',
+    'RootSheet','LinkProbe','RawLink',
 }
 missing = sorted(EXPECTED - definitions)
 if missing:
@@ -136,7 +137,7 @@ if missing:
 info.append(f'自定义类型定义：{len(definitions)} 个，预期 {len(EXPECTED)} 个全部命中' if not missing else '')
 
 # ---------- 3. 通知名 ----------
-SYSTEM_NOTIF = {'AVPlayerItemDidPlayToEndTime'}
+SYSTEM_NOTIF = {'AVPlayerItemDidPlayToEndTime', 'AVPlayerItemFailedToPlayToEndTime'}
 unknown_notif = sorted(n for n in notif_refs if n not in notif_defs and n not in SYSTEM_NOTIF)
 if unknown_notif:
     errors.append('未定义的通知名：' + ', '.join(unknown_notif))

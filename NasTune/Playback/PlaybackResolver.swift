@@ -23,8 +23,19 @@ final class PlaybackResolver: PlaybackResolving {
     func resolve(_ ref: TrackRef, quality: MusicQuality?) async throws -> ResolvedPlayback {
         let key = "\(ref.id)|\(quality?.rawValue ?? "default")"
 
-        // 命中未过期缓存
-        if let cached = cacheEntry(for: key), !cached.playback.isExpired {
+        // v2.4：本地已下载文件优先。此前只在「主键解析失败」的兜底分支里查，
+        // 结果明明下载好了仍会去请求在线直链，离线时反而播不了。
+        if let local = localCopyURL(for: ref) {
+            let offline = ResolvedPlayback(url: local, headers: [:], quality: .flac,
+                                           expiresAt: .distantFuture, resolvedFrom: .local)
+            store(key: key, playback: offline)
+            return offline
+        }
+
+        // 命中未过期缓存。v2.4：第三方签名直链 TTL 很短（约 2 分钟），
+        // 快过期（<60s）的也强制重新解析，避免「缓存里还有链但已经 403」。
+        if let cached = cacheEntry(for: key),
+           !cached.playback.isExpired, !cached.playback.isExpiringSoon {
             return cached.playback
         }
 
@@ -87,12 +98,30 @@ final class PlaybackResolver: PlaybackResolving {
     private func localCopyURL(for ref: TrackRef) -> URL? {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Downloads", isDirectory: true)
+        // ① 兼容早期按 TrackRef.id 命名的文件
         let name = ref.id.replacingOccurrences(of: ":", with: "_")
             .replacingOccurrences(of: "/", with: "_")
-        let candidates = ["\(name).flac", "\(name).mp3", "\(name).m4a"]
-        for c in candidates {
-            let url = dir.appendingPathComponent(c)
+        for ext in ["flac", "mp3", "m4a"] {
+            let url = dir.appendingPathComponent("\(name).\(ext)")
             if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        // ② v2.4：正式文件名是「艺人 - 标题.mp3/flac」，与 TrackRef.id 完全不同。
+        //    此前只按 ① 查找，导致已下载文件永远不会被优先离线播放；
+        //    改为读 MetadataWriter 补写的 .ntmeta.json 旁文件按 sourceID + nativeID 反查。
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        for sidecar in files where sidecar.lastPathComponent.hasSuffix(".ntmeta.json") {
+            guard let data = try? Data(contentsOf: sidecar),
+                  let meta = try? decoder.decode(MetadataWriter.Sidecar.self, from: data),
+                  meta.sourceID == ref.sourceID.rawValue,
+                  meta.nativeID == ref.nativeID else { continue }
+            let base = sidecar.deletingPathExtension().deletingPathExtension()
+            for ext in ["flac", "mp3", "m4a"] {
+                let audio = base.appendingPathExtension(ext)
+                if FileManager.default.fileExists(atPath: audio.path) { return audio }
+            }
         }
         return nil
     }

@@ -29,6 +29,8 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     private var store: [String: DownloadTask] = [:]
     private var pending: [Int: Pending] = [:]
+    /// 失败重试需要原始 Track；内存缓存即可（任务列表本身不跨启动持久化）
+    private var trackCache: [String: Track] = [:]
     private let lock = NSLock()
 
     // MARK: - 启动
@@ -61,9 +63,27 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             state: .queued, progress: 0, writtenBytes: 0, totalBytes: 0,
             retryCount: 0, errorMessage: nil)
         task.state = .queued
-        task.errorMessage = "直链已过期，正在重新解析…"
+        task.errorMessage = "正在重新解析直链…"
         update(task)
         await launch(track: track, task: task)
+    }
+
+    /// 供「离线」页失败任务直接调用，无需绕通知（v2.4：此前发的
+    /// .ntRetryDownload 没有任何监听者，按钮点了没反应）。
+    func retry(taskID: String, quality: MusicQuality) async {
+        let id = "\(taskID):\(quality.rawValue)"
+        guard let task = self.task(withID: id) else { return }
+        let track: Track
+        if let cached = withLock({ trackCache[id] }) {
+            track = cached
+        } else {
+            let parts = taskID.split(separator: ":", maxSplits: 1)
+            let sid = parts.first.flatMap { SourceID(rawValue: String($0)) } ?? .netease
+            let native = parts.count > 1 ? String(parts[1]) : taskID
+            track = Track(ref: TrackRef(sourceID: sid, nativeID: native),
+                          title: task.title, artist: "")
+        }
+        await retry(track: track, quality: quality, destination: task.destination)
     }
 
     // MARK: - 解析 + 发起下载
@@ -88,6 +108,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                     taskID: task.id, track: track, playback: playback,
                     destination: task.destination
                 )
+                trackCache[task.id] = track
             }
             downloadTask.resume()
         } catch {
@@ -122,23 +143,35 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
         guard let p = withLock({ pending[downloadTask.taskIdentifier] }) else { return }
+        let http = downloadTask.response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        let mime = http?.value(forHTTPHeaderField: "Content-Type") ?? "未知类型"
+
         guard Self.looksLikeAudio(location) else {
-            markFailed(taskID: p.taskID, message: "下载内容不是有效音频（可能拿到错误页或试听片段）")
+            // 直链过期时服务端返回 403 + 一小段 HTML，URLSession 会「成功」下载到错误页。
+            // 先自动换链重试（DownloadResolver.prepare 会 invalidate 重新解析），
+            // 而不是直接判失败——这正是此前「下载失败但看不出原因」的根因。
+            retryOrFail(pending: p, diagnosis: "HTTP \(status) · \(mime)")
             return
         }
 
-        // location 只在回调期间有效，先复制出来
-        let staging = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nt-\(UUID().uuidString)")
+        // location 只在回调期间有效，先复制到一个带正确扩展名的临时文件：
+        // MetadataWriter 依赖 pathExtension 决定是否写 ID3，且旁文件要跟音频同目录，
+        // 否则补写的 .ntmeta.json 会留在临时目录、随 staging 一起丢失。
+        let stagingDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nt-\(UUID().uuidString)", isDirectory: true)
         do {
+            try FileManager.default.createDirectory(at: stagingDir,
+                                                    withIntermediateDirectories: true)
+            let filename = MetadataWriter.filename(
+                for: p.track, quality: p.playback.quality ?? .flac)
+            let staging = stagingDir.appendingPathComponent(filename)
             try FileManager.default.copyItem(at: location, to: staging)
+            Task { [weak self] in
+                await self?.finalize(staging: staging, pending: p)
+            }
         } catch {
             markFailed(taskID: p.taskID, message: error.localizedDescription)
-            return
-        }
-
-        Task { [weak self] in
-            await self?.finalize(staging: staging, pending: p)
         }
     }
 
@@ -146,11 +179,13 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
         guard let error = error else { return }
         guard let p = withLock({ pending[task.taskIdentifier] }),
               var current = self.task(withID: p.taskID) else { return }
+        let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let prefix = status > 0 ? "HTTP \(status) · " : ""
         // 直链过期 / 429 / 403 都可能表现为传输错误：重新解析，绝不复用旧 URL
         if current.retryCount < 3 {
             current.retryCount += 1
             current.state = .queued
-            current.errorMessage = "正在重新解析直链…（第 \(current.retryCount) 次）"
+            current.errorMessage = "\(prefix)正在重新解析直链…（第 \(current.retryCount) 次）"
             update(current)
             Task { [weak self] in
                 await self?.retry(track: p.track, quality: current.quality,
@@ -158,19 +193,44 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             }
         } else {
             current.state = .failed
-            current.errorMessage = error.localizedDescription
+            current.errorMessage = "\(prefix)\(error.localizedDescription)"
             update(current)
+        }
+    }
+
+    /// 拿到错误页（非音频）时：先自动换链重试，重试耗尽才判失败并给出可读诊断。
+    private func retryOrFail(pending p: Pending, diagnosis: String) {
+        guard var task = self.task(withID: p.taskID) else {
+            markFailed(taskID: p.taskID, message: "下载内容不是有效音频（\(diagnosis)）")
+            return
+        }
+        if task.retryCount < 2 {
+            task.retryCount += 1
+            task.state = .queued
+            task.errorMessage = "直链失效，正在换链重试…（第 \(task.retryCount) 次，\(diagnosis)）"
+            update(task)
+            Task { [weak self] in
+                await self?.retry(track: p.track, quality: task.quality,
+                                  destination: task.destination)
+            }
+        } else {
+            task.state = .failed
+            task.errorMessage = "下载内容不是有效音频（\(diagnosis)）；已自动重试 \(task.retryCount) 次，可点「重试」手动再试"
+            update(task)
         }
     }
 
     // MARK: - 落点：本机 / 群晖
     private func finalize(staging: URL, pending p: Pending) async {
         guard var task = self.task(withID: p.taskID) else { return }
+        let stagingDir = staging.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: stagingDir) }
         do {
             let artwork = await ArtworkCache.shared.data(for: p.track)
+            // staging 已带正确扩展名：MP3 可写 ID3，旁文件与音频同目录
             try MetadataWriter.write(track: p.track, quality: task.quality,
                                      to: staging, artwork: artwork)
-            let filename = MetadataWriter.filename(for: p.track, quality: task.quality)
+            let filename = staging.lastPathComponent
 
             switch p.destination {
             case .appSandbox:
@@ -182,6 +242,7 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                     try FileManager.default.removeItem(at: target)
                 }
                 try FileManager.default.moveItem(at: staging, to: target)
+                moveSidecars(for: staging, to: dir)
                 task.state = .finished
 
             case .synologyNAS:
@@ -197,7 +258,6 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
                 _ = try? await AppServices.shared.synologyLibrary.refresh(folder: folder)
                 task.state = .archivedToNAS
                 setNotice("已归档到群晖；Audio Station 索引需手动重建，App 内已可播放")
-                try? FileManager.default.removeItem(at: staging)
             }
 
             task.progress = 1
@@ -208,6 +268,21 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
             task.state = .failed
             task.errorMessage = error.localizedDescription
             update(task)
+        }
+    }
+
+    /// 把 MetadataWriter 补写的 .ntmeta.json / .lrc 一起搬到最终目录，
+    /// 否则旁文件会随临时目录一起被删掉，App 自建索引读不到元数据。
+    private func moveSidecars(for staging: URL, to dir: URL) {
+        let base = staging.deletingPathExtension()
+        for ext in ["ntmeta.json", "lrc"] {
+            let src = base.appendingPathExtension(ext)
+            guard FileManager.default.fileExists(atPath: src.path) else { continue }
+            let dst = dir.appendingPathComponent(src.lastPathComponent)
+            if FileManager.default.fileExists(atPath: dst.path) {
+                try? FileManager.default.removeItem(at: dst)
+            }
+            try? FileManager.default.moveItem(at: src, to: dst)
         }
     }
 
@@ -251,6 +326,11 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     private func setNotice(_ text: String) {
         DispatchQueue.main.async { [weak self] in self?.lastArchiveNotice = text }
+    }
+
+    /// 「离线」页重扫归档目录后消掉提示条，让按钮有可见反馈
+    func acknowledgeArchiveNotice() {
+        DispatchQueue.main.async { [weak self] in self?.lastArchiveNotice = nil }
     }
 
     private func withLock<T>(_ body: () -> T) -> T {

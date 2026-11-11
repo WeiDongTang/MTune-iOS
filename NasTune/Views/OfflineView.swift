@@ -20,6 +20,7 @@ struct OfflineView: View {
     @EnvironmentObject var downloads: DownloadManager
     @EnvironmentObject var settings: SettingsStore
     @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var player: PlayerEngine
 
     @State private var segment: OfflineSegment = .finished
 
@@ -80,8 +81,13 @@ struct OfflineView: View {
 
             if let notice = downloads.lastArchiveNotice, segment == .finished {
                 Section {
-                    StatusBanner(message: notice, actionTitle: "重建索引") {
-                        // Audio Station 无官方刷新 API；这里只给出提示，App 自建索引已立即可见
+                    StatusBanner(message: notice, actionTitle: "重扫归档目录") {
+                        // v2.4：此前是空实现。Audio Station 没有官方刷新 API，
+                        // 但 App 自建索引可以立即重扫，让按钮有真实动作与可见结果。
+                        Task {
+                            await library.refreshDownloadsFolder()
+                            downloads.acknowledgeArchiveNotice()
+                        }
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
@@ -179,9 +185,10 @@ struct OfflineView: View {
             if task.state == .failed {
                 HStack(spacing: 12) {
                     Button("重试") {
-                        NotificationCenter.default.post(name: .ntRetryDownload, object: nil,
-                                                       userInfo: ["id": task.trackID,
-                                                                  "quality": task.quality.rawValue])
+                        // v2.4：直接调用 DownloadManager，不再发无人监听的 .ntRetryDownload
+                        Task {
+                            await downloads.retry(taskID: task.trackID, quality: task.quality)
+                        }
                     }
                     .font(.ntCap.weight(.semibold))
                     .foregroundColor(NT.brand)
@@ -192,9 +199,31 @@ struct OfflineView: View {
                     .foregroundColor(NT.ink3)
                 }
             }
+
+            if task.state == .finished || task.state == .archivedToNAS {
+                Button {
+                    let t = Self.track(for: task)
+                    player.play(track: t, in: [t])
+                } label: {
+                    Label("播放已下载文件", systemImage: "play.circle")
+                        .font(.ntCap.weight(.semibold))
+                        .foregroundColor(NT.brand)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.vertical, 5)
         .frame(minHeight: NT.touchMin)
+    }
+
+    /// 下载任务里只存了 Track.id（形如 "wy:5257138"），这里还原成最小 Track；
+    /// PlaybackResolver 会按 sidecar 反查本地音频并优先离线播放。
+    private static func track(for task: DownloadTask) -> Track {
+        let parts = task.trackID.split(separator: ":", maxSplits: 1)
+        let sid = parts.first.flatMap { SourceID(rawValue: String($0)) } ?? .netease
+        let native = parts.count > 1 ? String(parts[1]) : task.trackID
+        return Track(ref: TrackRef(sourceID: sid, nativeID: native),
+                     title: task.title, artist: "")
     }
 
     private func subtitle(for task: DownloadTask) -> String {
@@ -208,6 +237,5 @@ struct OfflineView: View {
 }
 
 extension Notification.Name {
-    static let ntOpenSearch     = Notification.Name("nt.open.search")
-    static let ntRetryDownload  = Notification.Name("nt.retry.download")
+    static let ntOpenSearch = Notification.Name("nt.open.search")
 }

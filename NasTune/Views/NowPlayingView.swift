@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 import Combine
+import UIKit
 
 // MARK: ⑤ 全屏 Now Playing（借鉴圆形唱片 + 模糊取色 + 红进度条 + 底部功能行）
 // v2.2：全部文字/控件改用 NT 动态色，浅色模式下不再出现「白字压浅底」。
@@ -43,6 +44,7 @@ struct NowPlayingView: View {
 struct NowPlayingContent: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var downloads: DownloadManager
+    @EnvironmentObject var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -51,6 +53,7 @@ struct NowPlayingContent: View {
     let isSheet: Bool
 
     @State private var rotating = false
+    @State private var copiedMessage: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -121,7 +124,23 @@ struct NowPlayingContent: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("选择下载音质")
-                StatusChip(text: "1x", style: .dashed)
+                Menu {
+                    ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                        Button {
+                            player.setRate(rate)
+                        } label: {
+                            if player.playbackRate == rate {
+                                Label(rateLabel(rate), systemImage: "checkmark")
+                            } else {
+                                Text(rateLabel(rate))
+                            }
+                        }
+                    }
+                } label: {
+                    StatusChip(text: rateLabel(player.playbackRate), style: .brand)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("选择播放倍速")
                 StatusChip(text: downloadLabel,
                            style: downloadLabel == "未下载" ? .dashed : .solid)
             }
@@ -169,17 +188,39 @@ struct NowPlayingContent: View {
             .foregroundColor(NT.ink)
             .padding(.vertical, 16)
 
-            // 底部功能行：下载键可用（v2.1 修正），AirPlay 用 MPVolumeView
+            // 底部功能行：v2.4 全部改为有实际动作（此前菜单三项 / 红心 / 倍速都是空壳）
             HStack(spacing: 0) {
                 Menu {
-                    Button("查看专辑") {}
-                    Button("复制曲目信息") {}
-                    Button("在 NAS 中查看") {}
+                    Button {
+                        UIPasteboard.general.string = trackInfoText
+                        copiedMessage = "已复制曲目信息"
+                    } label: {
+                        Label("复制曲目信息", systemImage: "doc.on.doc")
+                    }
+                    if player.current?.sourceID.isOwned == true {
+                        Button {
+                            NotificationCenter.default.post(name: .ntOpenSearch, object: nil)
+                        } label: {
+                            Label("搜索同名曲目", systemImage: "magnifyingglass")
+                        }
+                    }
+                    Button {
+                        player.isQueuePresented = true
+                    } label: {
+                        Label("查看播放队列", systemImage: "list.bullet")
+                    }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 17))
                 }
+                .accessibilityLabel("更多操作")
                 Spacer()
-                Button {} label: { Image(systemName: "heart") }
+                Button {
+                    if let id = player.current?.id { settings.toggleFavorite(id) }
+                } label: {
+                    Image(systemName: isFavorite ? "heart.fill" : "heart")
+                        .foregroundColor(isFavorite ? NT.playing : NT.ink)
+                }
+                .accessibilityLabel(isFavorite ? "取消收藏" : "收藏")
                 Spacer()
                 Button { showDownloadSheet = true } label: {
                     Image(systemName: "arrow.down.circle")
@@ -189,10 +230,10 @@ struct NowPlayingContent: View {
                 }
                 .accessibilityLabel("下载当前歌曲")
                 Spacer()
-                Button { player.setQuality(player.quality == .flac ? .k320 : .flac) } label: {
+                Button { cycleQuality() } label: {
                     Image(systemName: "waveform")
                 }
-                .accessibilityLabel("切换音质")
+                .accessibilityLabel("循环切换播放音质")
                 Spacer()
                 AirPlayButton().frame(width: 30, height: 30)
                 Spacer()
@@ -210,6 +251,17 @@ struct NowPlayingContent: View {
             resolutionFeedback
                 .padding(.top, 10)
                 .padding(.bottom, isSheet ? 22 : 16)
+
+            if let copiedMessage = copiedMessage {
+                Text(copiedMessage)
+                    .font(.ntCap2)
+                    .foregroundColor(NT.brand)
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            self.copiedMessage = nil
+                        }
+                    }
+            }
         }
     }
 
@@ -245,6 +297,31 @@ struct NowPlayingContent: View {
             .overlay(RoundedRectangle(cornerRadius: 9)
                 .stroke(NT.hairline, lineWidth: 0.5))
             .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+
+    private var isFavorite: Bool {
+        guard let id = player.current?.id else { return false }
+        return settings.isFavorite(id)
+    }
+
+    private var trackInfoText: String {
+        guard let t = player.current else { return "" }
+        return "\(t.title) - \(t.artist)\n专辑：\(t.album ?? "未知")\n来源：\(t.sourceID.displayName)\n音质：\(player.quality.label)"
+    }
+
+    private func rateLabel(_ rate: Double) -> String {
+        String(format: "%g", rate) + "x"
+    }
+
+    /// 按该源可用档位循环切换播放音质（替代此前粗暴的 flac ↔ 320k 二选一）
+    private func cycleQuality() {
+        let list = MusicQuality.supported(for: player.current?.sourceID ?? .netease)
+        guard !list.isEmpty else { return }
+        if let idx = list.firstIndex(of: player.quality) {
+            player.setQuality(list[(idx + 1) % list.count])
+        } else {
+            player.setQuality(list[0])
+        }
     }
 
     private var downloadLabel: String {

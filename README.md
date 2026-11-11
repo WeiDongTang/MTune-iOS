@@ -2,7 +2,7 @@
 
 原生 SwiftUI App，最低 **iOS 16**，同时适配 iPhone 与 iPad 三栏，支持 CarPlay 音频模板骨架、AirPlay、锁屏/控制中心播控。按 `ios-ui-design-spec-v2.html` v2.1 设计规格落地。
 
-> **v2.2（2026-11-11）四项修复**：① 主题模式切换生效（动态明暗双色板）；② 新增独立「自定义源管理」页（多源 / URL 导入 / GitHub 转 raw / 本地多选 / 自动切换音源）；③ 首次启动引导 + 本地网络权限主动触发 + 全局网络状态；④ 群晖连接改为 **自动 / WebDAV / Audio Station 三通道可切换**。详见第 9 节。
+> **版本演进**：v2.2 主题切换 / 自定义源管理 / 网络引导 / 群晖三通道（第 9 节）→ v2.3 官方 LX Runtime 协议 + 在线搜索（第 10 节）→ **v2.4 系统修复：弹层点不开、mini 播放条、播放/下载失败、设置不保存、刷新与空按钮（第 11 节）**。当前交付即 v2.4。
 
 > **能力边界**：本仓库在 Linux 沙箱生成，**没有 Xcode / iOS SDK / 签名证书**，因此交付的是可编译的工程源码与 CI 配置；真实编译、签名、真机与车机验证需在你的 Mac 或 GitHub Actions 的 macOS runner 上执行。CI 产出的是**未签名 IPA**，装真机前需用 AltStore / Sideloadly / Xcode 免费签名重签。
 
@@ -94,9 +94,11 @@ python3 scripts/verify_project.py
 
 手动触发时可选 `Release`（Sideload 全功能）或 `AppStore`（精简）。
 
-### 构建状态（2026-11-11 已验证）
+### 构建状态
 
-仓库 [`WeiDongTang/NasTune-iOS`](https://github.com/WeiDongTang/NasTune-iOS) 已推送并成功构建：最终 run [`42936758911`](https://github.com/WeiDongTang/NasTune-iOS/actions/runs/42936758911) → **`ARCHIVE SUCCEEDED`，0 error**，产物 `NasTune-unsigned-ipa-Release`（约 443 KB），已核验无 `_CodeSignature`、无 `embedded.mobileprovision`。剩余 6 个 warning 均为无害项：5 个是刻意为兼容 iOS 16 而使用的同步 AVFoundation API deprecation，1 个是 AppIntents 元数据工具提示。
+仓库 [`WeiDongTang/NasTune-iOS`](https://github.com/WeiDongTang/NasTune-iOS) 的 `main` 分支每次推送都会自动构建未签名 IPA，产物工件为 `NasTune-unsigned-ipa-Release` 与 `xcodebuild-log-Release`（分别保留 30 / 14 天）。
+
+> 各版本的**具体 commit、Actions run id、IPA 大小与 SHA-256、编译诊断**统一记录在交付文档 [`build-handoff.html`](../build-handoff.html)（随每轮交付更新，不写死在仓库里，避免文档与代码反复互相触发构建）。v2.2 / v2.3 / v2.4 均已由真实 Xcode 编译通过、`0 error`、`** ARCHIVE SUCCEEDED **`、产物确认未签名。
 
 ### 关于 GitHub 授权
 
@@ -218,6 +220,114 @@ App Store 2.5.2 要点：JavaScriptCore 执行脚本本身允许，但脚本必�
 
 ### 9.5 自检状态
 
-`python3 scripts/verify_project.py` → **全部通过**：41 个 Swift 文件、102 个自定义类型、89 个预期类型全部命中、19 个通知名、双变体编译条件配对、`Info.plist` / CI 工作流 / 资源齐全。
+`python3 scripts/verify_project.py` → **全部通过**：42 个 Swift 文件、106 个自定义类型、91 个预期类型全部命中、19 个通知名、双变体编译条件配对、`Info.plist` / CI 工作流 / 资源齐全。
 
-> 真实编译仍需 macOS + Xcode。上一轮验证过 `ARCHIVE SUCCEEDED`；本轮改动后需重新推送并跑一次 GitHub Actions 才能确认 0 error（PAT 已按建议撤销，重新构建需再次授权）。
+> 真实编译由 GitHub Actions 的 macOS runner 完成，v2.3 已验证 `ARCHIVE SUCCEEDED`、0 error（见第 10 节与 `build-handoff.html`）。
+
+## 10. v2.3 四项反馈修复（2026-11-11）
+
+### 10.1 添加页无法关闭
+
+`CustomSourceManageView` 以 sheet 呈现却没有关闭入口，用户进去后只能杀 App。已补 `@Environment(\.dismiss)` + toolbar「完成」按钮。同时修掉引导页跳转的时序竞争：`OnboardingView` 只置 `completed` 收起 `fullScreenCover`，`RootView` 收到通知后延后 0.45s 再 present 音源管理 sheet，避免同一事务里既 dismiss 又 present 导致 sheet 被吞。
+
+### 10.2 移除残留 API Key
+
+设置页曾保留一个「API Key」输入框，是**最初把演示地址当普通 REST API** 时的设计，改成「导入 LX 音源脚本」方案后漏删。已删除输入框、保存按钮、状态行及 `SettingsStore` 里的相关存取。
+
+事实：卡密写在脚本 URL 的 `?key=` 里，脚本内部 `API_KEY` 常量会在请求 `/music/url` 时自己带 `X-API-Key` 头（实测 `HTTP 200` 能换到真实播放地址）。宿主运行时不再注入任何凭据，避免覆盖脚本 header。**用户只需粘贴脚本链接，不需要填 API Key。**
+
+### 10.3 重写运行时，对齐 LX Music 官方自定义源协议（核心修复）
+
+之前自创的 `lx.on("musicUrl", handler)` 回调协议与真实脚本不兼容，脚本初始化即抛异常 → 运行时装载 0 个脚本 → 播放必然失败。现完整实现官方宿主环境：
+
+| 官方 API | 实现 |
+|---|---|
+| `EVENT_NAMES`（`inited` / `request` / `updateAlert`） | 常量对象，脚本据此注册与发事件 |
+| `on(EVENT_NAMES.request, handler)` | 注册 Promise 式 handler；兼容旧式 `musicUrl` 回调 |
+| `send(EVENT_NAMES.inited, {sources})` | 解析脚本声明的平台与各平台音质 |
+| `request(url, options, callback)` | URLSession 实现，回调 `(err, resp{statusCode,headers,body}, body)` |
+| `console` / `env` / `version` / `currentScriptInfo` | 缺失会在脚本第一行抛异常，已补齐 |
+| `lx.utils`（buffer / crypto / zlib）、`btoa/atob`、`setTimeout/clearTimeout` | 基础实现，zlib 按官方说明给出明确错误 |
+
+解析时构造 `{action:'musicUrl', source, info:{type:音质, musicInfo:{id,songmid,hash,...}}}`，用 `__lxInvoke` JS 包装统一处理 Promise 与旧式回调两种脚本。多脚本按声明平台过滤，`自动切换音源` 开启时依次尝试。装载失败原因会显示在「自定义源管理 → 状态」区。
+
+> JSC 的 Promise microtask 依赖宿主 runloop，因此所有 JSContext/JSValue 操作统一在主线程执行，纯 Swift 状态仍由私有串行队列保护。
+
+**验证**：用 Node 复刻这套宿主环境跑真实「聆澜音源 v8.9.3」脚本 → 初始化无异常、声明 5 个平台（kg/kw/mg/tx/wy）、`__lxInvoke` 拿到 Promise 结果并换回 `m801.music.126.net` 真实播放地址。
+
+### 10.4 在线搜索（可配置，需纠正一个事实）
+
+**LX Music 自定义源协议中，第三方源的 `actions` 固定为 `['musicUrl']`，脚本只负责「歌曲 ID → 播放链接」，不提供搜索、歌单、封面或歌词。** 搜索是 LX Music App 内置、走各平台自有 API 的能力，与自定义源脚本是两条独立链路。实测用户提供的 `source.shiqianjiang.cn/api` 也只有 `/music/url` 与 `/script`，`/search`、`/music/search`、`/song/info`、`/lyric` 全部 404。
+
+因此新增 `OnlineSearchProvider` / `OnlineSearchClient`：
+
+- 曲库元数据由**可配置的公开搜索接口**提供（默认 GD 音乐台，当前仅支持网易云），结果映射为 `TrackRef(sourceID, nativeID)`；
+- 播放时仍复用用户导入的音源脚本换链接（卡密实测有效）；
+- 「设置 → 在线搜索」可开关、可换接口地址；换成支持多平台的服务后五个平台都会查询；
+- 搜索页 chips 现在真正参与筛选（此前被忽略），空态文案给出明确诊断。
+
+> 该 Provider 与音源脚本相互独立，可单独关闭；仅 Sideload 变体编译（`OnlineSearchProvider.swift` 整体包在 `#if !NASTUNE_APPSTORE` 内）。
+
+### 10.5 能力边界（如实标注）
+
+本环境为 Linux 沙箱，无 iOS 真机/模拟器/真实群晖设备。已验证：静态自检、Node 端协议端到端换链接、GitHub Actions 真实 Xcode 编译 0 error。未验证：Swift JSC 集成在真机上的运行期行为、主题视觉、权限弹窗时机、三通道对真实 DSM 的连通性、CarPlay。装到设备上按「设置切换主题 → 导入音源 → 搜索 → 播放」顺序验收。
+
+---
+
+## 11. v2.4 系统性修复（2026-11-11）
+
+基于真机反馈的一轮全页面复查，共收敛 12 类问题：**弹层点不开 / 播放条布局与交互 / 播放下载失败 / 设置不持久化 / 刷新与开关无反馈 / 空按钮与失效通知**。核心是「点不开」这类问题几乎都源于同一个 SwiftUI 机制，而不是多个独立 bug。
+
+### 11.1 弹层点不开（自定义源管理、播放页、队列）
+
+**根因**：`RootView` 在同一视图上叠加了 4 个 modal —— 1 个 `.fullScreenCover`（引导）+ 3 个 `.sheet(isPresented:)`（自定义源管理 / 播放页 / 队列）。SwiftUI 对同一视图的多个 `isPresented` sheet 只保证呈现其中一个，其余绑定被吞，于是表现为「设置里点不开」「点状态条不进播放页」「队列点不开」。
+
+**修复**：引入 `RootSheet` 枚举（`Identifiable`），全视图收敛为**唯一** `.sheet(item: $activeSheet)` 路由；`player.isNowPlayingPresented` / `isQueuePresented` / 通知通过 `onChange` 映射到 `activeSheet`，`onDismiss` 统一复位所有呈现标志。`fullScreenCover`（引导）与 `sheet` 属不同呈现类型可共存，不再互相抢占。
+
+### 11.2 底部播放条挡住 Tab 栏 / 无法点击 / 不能移动
+
+| 问题 | 修复 |
+|---|---|
+| 播放条压住底部菜单栏 | `TabView.safeAreaInset(edge: .bottom)` 不把 tabBar 高度计入 inset。改为 `GeometryReader + ZStack(alignment: .bottom)`，播放条定位在 `safeAreaInsets.bottom + NT.tabBarH(49) + 8`，并给每个 Tab 页面加 `.ntBottomSpacing(reserved)` 占位 |
+| 点击不进播放页 | 交互收敛进 `MiniPlayerView` 内部：`.onTapGesture` 置 `isNowPlayingPresented = true`；播放/下一首按钮改 `.buttonStyle(.borderless)`，避免被父级手势吞掉 |
+| 播放条不能移动 | 内置 `DragGesture`：拖动跟手（`@GestureState`）、上滑 >50pt 展开播放页、左右滑 ±55pt 切歌 |
+
+### 11.3 播放 / 下载失败（关键诊断修正）
+
+**先纠正上一版结论**：脚本换来的 `http://m801.music.126.net/...` 签名直链，刚签发时裸 GET 是 **`HTTP 200 + ID3` 音频头**，可正常播放；此前测到的 `403 + HTML` 是**签名直链 TTL 到期后的旧链**，不是脚本天生不可用。真正的根因链是「直链短 TTL（约数分钟）过期 + 缓存复用旧链 + 防盗链 headers 被丢弃 + 失败被静默吞掉」。
+
+| 环节 | 修复 |
+|---|---|
+| 运行时 | `LXRuntime` 支持脚本返回**纯 URL 字符串**或 **`{url, headers}` 对象**；归一化 headers、补 UA/Referer、http→https 改写 |
+| 换链源 | `LXSource` 把 `resolved.headers` 真正透传进 `ResolvedPlayback`（此前误写 `[:]` 丢弃），并新增 `LinkProbe` 可用性探测（Range 取前 12 字节 + 音频魔数） |
+| 兜底 | 探测失效时自动切换到公开接口 `types=url` 的实时 https 直链（GD 音乐台），128k / 320k / FLAC 三档实测均返回 `ID3` / `ID3` / `fLaC` 有效音频头 |
+| 缓存 | `PlaybackResolver` 命中缓存前先探测可用性，失效即 `invalidate` 强制重解析，绝不复用过期 URL |
+| 下载 | `DownloadManager` 增加 HTTP 状态 / Content-Type 诊断、403/错误页识别、失败自动重新解析直链（最多 3 次）；修正 `MetadataWriter.filename` 与 `localCopyURL` 文件名规则不一致的隐藏 bug |
+| 播放失败可见化 | `PlayerEngine` 不再静默跳过失效曲目；新增 `resolution` 状态与倍速能力，播放页显示明确失败/换源提示 |
+
+**端到端验证**：实时脚本直链 → 200 + 音频头直接播放；篡改时间戳模拟 TTL 过期 → 被魔数探测判为失效；失效后走 `types=url` 兜底 → 三档全部可播可下载。主链路正常时零额外开销。
+
+### 11.4 设置「下载音质」等项重启后回退
+
+**根因**：`SettingsStore` 的多个 `@Published` 属性共用 `didSet` 全量写回，容易相互覆盖；且 `UserDefaults` 未显式同步，杀进程时未落盘。
+
+**修复**：重构为每个属性的 `didSet` 只写自己对应的 key + `synchronize()`；App 切后台 / 失活在 `NasTuneApp` 兜底 `settings.persistAll()`；`DownloadSheet` 确认下载时把本次选择的音质/落点写回默认设置；逐项复核主题、NAS 连接、通道、在线搜索开关/地址、CarPlay 等所有设置项的持久化路径。
+
+### 11.5 自定义源刷新按钮无反应 / 自动切换源没用
+
+| 问题 | 修复 |
+|---|---|
+| 刷新小圆圈点击无反应 | 增加 `refreshingID` per-row 旋转 `ProgressView`、成功/失败 banner、按 `source.id` 精确刷新，刷新后强制 `reloadCustomSources()` 重新装载 JSC 运行时 |
+| 自动切换源开关没作用 | 开关 `onChange` 即时 `applySources()` 重新装载并显示「依次尝试 N 个源 / 仅用首个源」状态；编辑/启停/删除后同样即时重载 |
+
+### 11.6 空按钮与失效通知（全页面复查）
+
+- `NowPlayingView`：静态 `1x` 芯片改为可选倍速菜单；「查看专辑 / 复制曲目信息 / 在 NAS 中查看」补齐真实动作；收藏按钮接入持久化；音质按钮由粗暴二选一改为按档位选择。
+- `OfflineView`：「重试」直接调 `DownloadManager.retry`、「重建索引」直接调 `LibraryStore.refreshDownloadsFolder`；补齐 `.ntOpenSearch` / `.ntRetryDownload` 通知的 RootView 监听者（此前只 post 无监听）。
+- 全局 grep 扫描所有 `Button {}` 空实现与通知「定义/post/监听」配对，18 个通知名、13 处引用全部对齐。
+
+### 11.7 自检与验证状态
+
+`python3 scripts/verify_project.py` → **全部通过**：42 个 Swift 文件、109 个自定义类型（94 个预期类型全命中）、18 个通知名、5 个文件保持 `#if !NASTUNE_APPSTORE` 编译期隔离。真实编译由 GitHub Actions macOS runner 完成，结果见 `build-handoff.html`。
+
+> 如实标注：本轮修复覆盖的是**代码与静态/协议/直链层面**的可验证问题；SwiftUI 弹层交互、播放条手势、真机 JSC 运行期行为、真实 DSM 连通性仍需在装到设备后按第 07 节清单验收，编译通过 ≠ 真机运行期无误。

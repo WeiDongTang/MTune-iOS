@@ -98,6 +98,45 @@ final class OnlineSearchClient {
         }
     }
 
+    /// v2.4 兜底：音源脚本换回的是带时间戳签名的直链，几分钟后就会过期
+    /// （实测过期后返回 403 + 一段 146B 的 HTML，而不是音频）。
+    /// 这里复用同一搜索服务的 `types=url` 端点换一条实时签名的 https 直链，
+    /// 实测 br=128/320 返回 ID3 音频、br=999 返回 fLaC 音频，可直接播放与下载。
+    /// 该能力依赖「设置 → 在线搜索」；关闭时返回 nil，不影响主链路。
+    func fallbackURL(songId: String, quality: MusicQuality) async -> URL? {
+        guard isEnabled, let param = sourceParams[.netease] else { return nil }
+        guard var comps = URLComponents(string: baseURLString) else { return nil }
+        let br: String
+        switch quality {
+        case .k128: br = "128"
+        case .k320: br = "320"
+        default:    br = "999"      // 无损 / 高解析档统一取 FLAC
+        }
+        comps.queryItems = [
+            URLQueryItem(name: "types", value: "url"),
+            URLQueryItem(name: "source", value: param),
+            URLQueryItem(name: "id", value: songId),
+            URLQueryItem(name: "br", value: br)
+        ]
+        guard let url = comps.url else { return nil }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("NasTune/0.2", forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let link = obj["url"] as? String,
+                  let result = URL(string: link),
+                  result.scheme == "https", result.host != nil else { return nil }
+            return result
+        } catch {
+            return nil
+        }
+    }
+
     private static func parseID(_ raw: Any?) -> String? {
         if let s = raw as? String, !s.isEmpty { return s }
         if let n = raw as? Int { return String(n) }

@@ -79,6 +79,7 @@ enum NT {
     static let touchMin: CGFloat      = 44
     static let artwork: CGFloat       = 52
     static let miniPlayerH: CGFloat   = 58
+    static let tabBarH: CGFloat       = 49   // iPhone 竖屏 UITabBar 标准高度
     static let sidebarW: CGFloat     = 260
     static let contentW: CGFloat      = 380
 }
@@ -112,5 +113,18 @@ extension View {
     /// 让列表 / 根背景跟随主题（替代散落各处的 Color 硬编码）。
     func ntCanvasBackground() -> some View {
         background(NT.canvas.ignoresSafeArea())
+    }
+
+    /// 给 TabView 内每个页面留出与悬浮 mini-player 等高的底部占位，
+    /// 避免列表最后一行被卡片盖住。传 0 时不占空间。
+    @ViewBuilder
+    func ntBottomSpacing(_ height: CGFloat) -> some View {
+        if height > 0 {
+            safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: height)
+            }
+        } else {
+            self
+        }
     }
 }

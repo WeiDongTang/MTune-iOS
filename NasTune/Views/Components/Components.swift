@@ -286,9 +286,12 @@ struct TrackRowView: View {
     }
 }
 
-// MARK: - 横条 mini-player（v2.1 决策：不用悬浮圆球，信息容量为 0 放不下来源/能力/换源）
+// MARK: - 横条 mini-player（v2.4：可点开 / 上滑展开 / 左右滑切歌 / 可拖动）
+/// 交互全部收敛在本视图内部：外层只负责定位，不再叠加 tap / drag，
+/// 否则外层手势会吞掉内部的「播放 / 下一首」按钮（用户反馈「按钮点了没用」）。
 struct MiniPlayerView: View {
     @EnvironmentObject var player: PlayerEngine
+    @GestureState private var drag: CGSize = .zero
 
     var body: some View {
         VStack(spacing: 0) {
@@ -310,12 +313,13 @@ struct MiniPlayerView: View {
                     }
                 }
                 Spacer(minLength: 4)
+                // .borderless 保证在 List / sheet 环境里按钮优先响应，不被父级手势吞掉
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 17))
                         .foregroundColor(NT.ink)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .frame(width: NT.touchMin, height: NT.touchMin)
                 .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
 
@@ -324,7 +328,7 @@ struct MiniPlayerView: View {
                         .font(.system(size: 16))
                         .foregroundColor(NT.ink2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .frame(width: NT.touchMin, height: NT.touchMin)
                 .accessibilityLabel("下一首")
             }
@@ -344,8 +348,25 @@ struct MiniPlayerView: View {
         .background(NT.surface2)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(NT.hairline, lineWidth: 0.5))
+        // 卡片空白区点击 → 打开全屏播放器（按钮区域仍由按钮自己响应）
         .contentShape(Rectangle())
         .onTapGesture { player.isNowPlayingPresented = true }
+        // 拖动跟手；松手后上滑展开播放器、左右滑切歌
+        .gesture(
+            DragGesture(minimumDistance: 14)
+                .updating($drag) { value, state, _ in state = value.translation }
+                .onEnded { value in
+                    if value.translation.height < -50 {
+                        player.isNowPlayingPresented = true
+                    } else if value.translation.width < -55 {
+                        player.next()
+                    } else if value.translation.width > 55 {
+                        player.previous()
+                    }
+                }
+        )
+        .offset(y: drag.height)
+        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: drag.height)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("正在播放 \(player.current?.title ?? "")，点开全屏播放器")

@@ -32,6 +32,7 @@ final class SettingsStore: ObservableObject {
         static let autoSwitch  = "nt.source.autoSwitch"
         static let searchOn    = "nt.search.online.enabled"
         static let searchBase  = "nt.search.online.base"
+        static let favorites   = "nt.favorites"
     }
 
     /// 在线搜索接口的默认地址（留空即使用此值；GD 音乐台目前仅支持网易云）
@@ -66,6 +67,9 @@ final class SettingsStore: ObservableObject {
     @Published var themeMode: ThemeMode = .system  { didSet { persist() } }
     @Published var carPlayOnlyDownloaded: Bool = true { didSet { persist() } }
 
+    // MARK: 收藏（v2.4：播放页红心此前是空按钮）
+    @Published var favoriteTrackIDs: [String] = [] { didSet { persist() } }
+
     private let defaults = UserDefaults.standard
 
     init() {
@@ -89,6 +93,7 @@ final class SettingsStore: ObservableObject {
         autoSwitchSource = defaults.object(forKey: Key.autoSwitch) as? Bool ?? true
         onlineSearchEnabled = defaults.object(forKey: Key.searchOn) as? Bool ?? true
         onlineSearchBaseURL = defaults.string(forKey: Key.searchBase) ?? ""
+        favoriteTrackIDs = defaults.stringArray(forKey: Key.favorites) ?? []
         applyConfiguration()
     }
 
@@ -108,12 +113,27 @@ final class SettingsStore: ObservableObject {
 
     func saveNASPassword(_ password: String) {
         _ = KeychainStore.shared.saveNASPassword(password, account: nasAccount)
-        applyConfiguration()
+        persistAll()
     }
 
     func applyConfiguration() {
         AppServices.shared.applyConfiguration(synologyConfig)
     }
+
+    func isFavorite(_ trackID: String) -> Bool { favoriteTrackIDs.contains(trackID) }
+
+    func toggleFavorite(_ trackID: String) {
+        if let idx = favoriteTrackIDs.firstIndex(of: trackID) {
+            favoriteTrackIDs.remove(at: idx)
+        } else {
+            favoriteTrackIDs.append(trackID)
+        }
+    }
+
+    /// 由 App 的 scenePhase 在切入后台 / 失活时调用。
+    /// v2.4 修复「默认音质等设置改完重启回退」：UserDefaults 的 set 是异步落盘，
+    /// 用户改完立刻上划杀掉 App 时 cfprefsd 可能还没写盘。这里做一次兜底全量写入。
+    func persistAll() { persist() }
 
     private func persist() {
         defaults.set(nasHost, forKey: Key.host)
@@ -131,6 +151,9 @@ final class SettingsStore: ObservableObject {
         defaults.set(autoSwitchSource, forKey: Key.autoSwitch)
         defaults.set(onlineSearchEnabled, forKey: Key.searchOn)
         defaults.set(onlineSearchBaseURL, forKey: Key.searchBase)
+        defaults.set(favoriteTrackIDs, forKey: Key.favorites)
+        // 强制立即落盘，避免被杀进程后丢失（会有一条 deprecated 警告，不影响构建）
+        defaults.synchronize()
         applyConfiguration()
     }
 }
