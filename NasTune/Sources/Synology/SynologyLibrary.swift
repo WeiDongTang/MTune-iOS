@@ -1,9 +1,9 @@
 import Foundation
 import AVFoundation
 
-// MARK: - 自建索引（主链路）
-/// 不依赖 Audio Station 的私有 Web API：按目录扫描文件 + 本地解析元数据。
-/// 这样上传后重扫目标目录即可「立即可见」，绕开 Audio Station 需手动重建索引的坑。
+// MARK: - 曲库索引（v2.2：按当前生效通道分流）
+/// .webdav       File Station 递归扫描 + 本地解析元数据（自建索引，上传后重扫立即可见）
+/// .audioStation SYNO.AudioStation.Song 直接给出完整标签、时长、封面，元数据更全
 final class SynologyLibrary {
 
     private let client: SynologyClient
@@ -11,8 +11,31 @@ final class SynologyLibrary {
 
     init(client: SynologyClient) { self.client = client }
 
-    /// 递归扫描音乐目录，产出 Track（TrackRef 只存引用，不存播放链接）
+    /// 入口：先解析通道（auto 会探测并降级），再按通道取索引
     func scan(root: String, maxDepth: Int = 4) async throws -> [Track] {
+        let transport = await client.resolveTransport()
+        switch transport {
+        case .audioStation:
+            return try await scanViaAudioStation()
+        case .webdav, .unknown, .unavailable:
+            return try await scanViaFileStation(root: root, maxDepth: maxDepth)
+        }
+    }
+
+    /// Audio Station：一次分页拉取全曲库，标签/时长/封面直接可用
+    private func scanViaAudioStation() async throws -> [Track] {
+        let songs = try await client.listAudioStationSongs()
+        return songs.map { song in
+            let ref = TrackRef(sourceID: .synology, nativeID: song.id, preferredQuality: .flac)
+            return Track(ref: ref, title: song.title, artist: song.artist,
+                         album: song.album, duration: song.duration,
+                         artworkURL: client.audioStationCoverURL(for: song.id),
+                         lyrics: nil, localFileURL: nil, addedAt: Date())
+        }
+    }
+
+    /// File Station：递归扫描音乐目录（TrackRef 只存引用，不存播放链接）
+    private func scanViaFileStation(root: String, maxDepth: Int) async throws -> [Track] {
         var result: [Track] = []
         var queue: [(path: String, depth: Int)] = [(root, 0)]
         var visited = Set<String>()

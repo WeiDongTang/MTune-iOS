@@ -26,6 +26,7 @@ struct SynologyConfig {
     var musicRoot: String = "/music"
     var downloadFolder: String = "/music/下载"
     var writableAccount: String = ""    // 独立可写账号，仅授权 downloadFolder
+    var transportMode: SynologyTransportMode = .auto
 }
 
 // MARK: - 群晖客户端
@@ -38,6 +39,10 @@ final class SynologyClient: SynologyServing {
     private var sid: String?
     private var apiInfo: SynologyAPIInfo?
     private let credential: () -> String?
+
+    // MARK: 当前生效通道（v2.2 三通道可切换，供设置页展示与降级说明）
+    private(set) var activeTransport: ActiveSynologyTransport = .unknown
+    private(set) var transportNote: String = "尚未连接群晖，或未执行通道探测。"
 
     init(config: SynologyConfig,
          session: URLSession = .shared,
@@ -62,7 +67,11 @@ final class SynologyClient: SynologyServing {
             URLQueryItem(name: "api", value: "SYNO.API.Info"),
             URLQueryItem(name: "version", value: "1"),
             URLQueryItem(name: "method", value: "query"),
-            URLQueryItem(name: "query", value: "SYNO.API.Auth,SYNO.FileStation.List,SYNO.FileStation.Download,SYNO.FileStation.Upload,SYNO.AudioStation.Song")
+            // 一并探测 Audio Station 相关 API：非官方接口，路径/版本跨 DSM 会变，运行时以探测结果为准
+            URLQueryItem(name: "query", value:
+                "SYNO.API.Auth,SYNO.FileStation.List,SYNO.FileStation.Download,SYNO.FileStation.Upload," +
+                "SYNO.AudioStation.Song,SYNO.AudioStation.Folder,SYNO.AudioStation.Cover," +
+                "SYNO.AudioStation.Stream,SYNO.AudioStation.Lyrics,SYNO.AudioStation.Search")
         ]
         guard let url = comps?.url else { throw PlayerError.notConfigured }
         let (data, _) = try await session.data(from: url)
@@ -124,9 +133,142 @@ final class SynologyClient: SynologyServing {
         comps.scheme = scheme
         comps.host = host
         comps.port = config.webDAVPort
-        // File Station 的 path 形如 /music/xxx.flac；WebDAV 共享文件夹名需可配置，这里取 root 首段
-        comps.path = "/music" + path
+        // v2.2 修正：File Station 返回的 path 已包含共享文件夹名（如 /music/xxx.flac），
+        // WebDAV 根与之一致，直接沿用；旧代码 "\(/music)" + path 会拼成 /music/music/xxx.flac。
+        comps.path = path
         return comps.url
+    }
+
+    // MARK: - 通道判定（v2.2）
+    /// 依据设置决定本次实际生效的通道；auto 会先探测 Audio Station，失败降级 WebDAV。
+    /// 结果写入 activeTransport / transportNote，供设置页展示「当前生效通道 + 降级原因」。
+    @discardableResult
+    func resolveTransport() async -> ActiveSynologyTransport {
+        switch config.transportMode {
+        case .webdav:
+            activeTransport = .webdav
+            transportNote = "按设置固定走 WebDAV + File Station（未探测 Audio Station）。"
+            return activeTransport
+
+        case .audioStation:
+            do {
+                try await probeAudioStation()
+                activeTransport = .audioStation
+                transportNote = "按设置走 Audio Station；列库/播放/封面/歌词均来自套件 API。"
+            } catch {
+                activeTransport = .unavailable
+                transportNote = "Audio Station 探测失败：\(error.localizedDescription)。请确认套件已安装启用，或改用 WebDAV / 自动。"
+            }
+            return activeTransport
+
+        case .auto:
+            do {
+                try await probeAudioStation()
+                activeTransport = .audioStation
+                transportNote = "自动：检测到 Audio Station 可用，已选用（元数据更全）。"
+            } catch {
+                activeTransport = .webdav
+                transportNote = "自动：Audio Station 不可用（\(error.localizedDescription)），已降级 WebDAV + File Station。"
+            }
+            return activeTransport
+        }
+    }
+
+    /// 探测 Audio Station 是否可用：轻量列 1 首，成功即认为套件与账号权限就绪。
+    func probeAudioStation() async throws {
+        try await ensureSession()
+        let url = try audioStationCGIURL(
+            cgi: "song.cgi", api: "SYNO.AudioStation.Song",
+            method: "list", version: 3,
+            extra: ["limit": "1", "offset": "0", "additional": "song_tag,song_audio"]
+        )
+        let (data, _) = try await session.data(from: url)
+        let json = try SynologyClient.parseEnvelope(data)
+        guard let body = json["data"] as? [String: Any], body["songs"] != nil else {
+            throw PlayerError.invalidResponse
+        }
+    }
+
+    /// 分页拉取 Audio Station 全曲库（additional 带上标签/音频/评分）
+    func listAudioStationSongs(limit: Int = 1000, maxPages: Int = 20) async throws -> [AudioStationSong] {
+        try await ensureSession()
+        var result: [AudioStationSong] = []
+        var offset = 0
+        for _ in 0..<maxPages {
+            let url = try audioStationCGIURL(
+                cgi: "song.cgi", api: "SYNO.AudioStation.Song",
+                method: "list", version: 3,
+                extra: ["limit": "\(limit)", "offset": "\(offset)",
+                        "additional": "song_tag,song_audio,song_rating",
+                        "sort_by": "title", "sort_direction": "asc"]
+            )
+            let (data, _) = try await session.data(from: url)
+            let json = try SynologyClient.parseEnvelope(data)
+            guard let body = json["data"] as? [String: Any],
+                  let songs = body["songs"] as? [[String: Any]] else { break }
+            for item in songs {
+                if let song = AudioStationSong.parse(item) { result.append(song) }
+            }
+            let total = body["total"] as? Int ?? result.count
+            if songs.count < limit { break }
+            offset += limit
+            if offset >= total { break }
+        }
+        return result
+    }
+
+    /// Audio Station 播放流（带 _sid，短 TTL；过期由 PlaybackResolver 重新解析）
+    func audioStationStreamURL(for songID: String) throws -> URL {
+        try audioStationCGIURL(
+            cgi: "stream.cgi", api: "SYNO.AudioStation.Stream",
+            method: "stream", version: 2, extra: ["id": songID]
+        )
+    }
+
+    /// Audio Station 封面（探测失败时返回 nil，不影响曲库加载）
+    func audioStationCoverURL(for songID: String) -> URL? {
+        try? audioStationCGIURL(
+            cgi: "cover.cgi", api: "SYNO.AudioStation.Cover",
+            method: "getsongcover", version: 3, extra: ["id": songID]
+        )
+    }
+
+    /// Audio Station 歌词（可选增强，失败返回 nil 不影响播放）
+    func audioStationLyrics(for songID: String) async -> String? {
+        guard let url = try? audioStationCGIURL(
+            cgi: "lyrics.cgi", api: "SYNO.AudioStation.Lyrics",
+            method: "getlyrics", version: 2, extra: ["id": songID]
+        ) else { return nil }
+        guard let (data, _) = try? await session.data(from: url),
+              let json = try? SynologyClient.parseEnvelope(data),
+              let body = json["data"] as? [String: Any] else { return nil }
+        return body["lyrics"] as? String
+    }
+
+    /// Audio Station 套件 API 走专用 CGI 路径（/webapi/AudioStation/*.cgi），
+    /// 与 File Station 的 entry.cgi 不同；若 SYNO.API.Info 探测到路径则优先采用。
+    private func audioStationCGIURL(cgi: String, api: String, method: String,
+                                    version: Int, extra: [String: String]) throws -> URL {
+        guard let base = baseURL else { throw PlayerError.notConfigured }
+        let discovered = apiInfo?.path(for: api)
+        let path: String
+        if let d = discovered, d != "entry.cgi", !d.isEmpty {
+            path = d
+        } else {
+            path = "AudioStation/\(cgi)"
+        }
+        var comps = URLComponents(url: base.appendingPathComponent("webapi/\(path)"),
+                                  resolvingAgainstBaseURL: false)
+        var items = [
+            URLQueryItem(name: "api", value: api),
+            URLQueryItem(name: "version", value: "\(version)"),
+            URLQueryItem(name: "method", value: method)
+        ]
+        if let sid = sid { items.append(URLQueryItem(name: "_sid", value: sid)) }
+        for (key, value) in extra { items.append(URLQueryItem(name: key, value: value)) }
+        comps?.queryItems = items
+        guard let url = comps?.url else { throw PlayerError.notConfigured }
+        return url
     }
 
     /// 降级链第 2 级：FileStation.Download（依赖 _sid）
@@ -224,7 +366,8 @@ final class SynologyClient: SynologyServing {
         return url
     }
 
-    private func ensureSession() async throws {
+    /// internal 可见：Audio Station 通道在生成带 _sid 的流/封面 URL 前需先确保会话有效
+    func ensureSession() async throws {
         if apiInfo == nil { try await probe() }
         if sid == nil { try await login() }
     }

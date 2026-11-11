@@ -28,6 +28,8 @@ final class SettingsStore: ObservableObject {
         static let theme       = "nt.theme"
         static let rights      = "nt.rights.confirmed"
         static let carPlayOnly = "nt.carplay.onlyDownloaded"
+        static let transport   = "nt.nas.transport"
+        static let autoSwitch  = "nt.source.autoSwitch"
     }
 
     // MARK: NAS 连接（密码在 Keychain，不在这里）
@@ -42,6 +44,12 @@ final class SettingsStore: ObservableObject {
     @Published var defaultQuality: MusicQuality = .flac        { didSet { persist() } }
     @Published var defaultDestination: DownloadDestination = .appSandbox { didSet { persist() } }
     @Published var thirdPartyDownloadConfirmed: Bool = false   { didSet { persist() } }
+
+    // MARK: 音源 / 连接通道
+    /// 三通道可切换：自动 / WebDAV / Audio Station，默认自动
+    @Published var transportMode: SynologyTransportMode = .auto { didSet { persist() } }
+    /// 自动切换音源：当前音源解析失败时，尝试其它可用音源（对应自定义源管理页的开关）
+    @Published var autoSwitchSource: Bool = true { didSet { persist() } }
 
     // MARK: 外观 / 系统
     @Published var themeMode: ThemeMode = .system  { didSet { persist() } }
@@ -63,8 +71,11 @@ final class SettingsStore: ObservableObject {
            let dest = DownloadDestination(rawValue: d) { defaultDestination = dest }
         if let t = defaults.string(forKey: Key.theme),
            let theme = ThemeMode(rawValue: t) { themeMode = theme }
+        if let m = defaults.string(forKey: Key.transport),
+           let mode = SynologyTransportMode(rawValue: m) { transportMode = mode }
         thirdPartyDownloadConfirmed = defaults.bool(forKey: Key.rights)
         carPlayOnlyDownloaded = defaults.object(forKey: Key.carPlayOnly) as? Bool ?? true
+        autoSwitchSource = defaults.object(forKey: Key.autoSwitch) as? Bool ?? true
         applyConfiguration()
     }
 
@@ -74,7 +85,8 @@ final class SettingsStore: ObservableObject {
                        webDAVPort: webDAVPort,
                        musicRoot: musicRoot,
                        downloadFolder: downloadFolder,
-                       writableAccount: writableAccount)
+                       writableAccount: writableAccount,
+                       transportMode: transportMode)
     }
 
     var isConfigured: Bool { !nasHost.isEmpty && !nasAccount.isEmpty && hasNASPassword }
@@ -121,6 +133,8 @@ final class SettingsStore: ObservableObject {
         defaults.set(themeMode.rawValue, forKey: Key.theme)
         defaults.set(thirdPartyDownloadConfirmed, forKey: Key.rights)
         defaults.set(carPlayOnlyDownloaded, forKey: Key.carPlayOnly)
+        defaults.set(transportMode.rawValue, forKey: Key.transport)
+        defaults.set(autoSwitchSource, forKey: Key.autoSwitch)
         applyConfiguration()
     }
 }

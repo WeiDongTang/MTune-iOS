@@ -357,7 +357,12 @@ struct AirPlayButton: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
         let view = MPVolumeView()
         view.showsVolumeSlider = false
-        view.tintColor = UIColor.white.withAlphaComponent(0.75)
+        // 动态色：浅色主题下用深灰、深色主题下用白色，保证始终可见
+        view.tintColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.75)
+                : UIColor.black.withAlphaComponent(0.62)
+        }
         return view
     }
 

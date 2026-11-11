@@ -3,6 +3,7 @@ import Foundation
 import Combine
 
 // MARK: ⑤ 全屏 Now Playing（借鉴圆形唱片 + 模糊取色 + 红进度条 + 底部功能行）
+// v2.2：全部文字/控件改用 NT 动态色，浅色模式下不再出现「白字压浅底」。
 struct NowPlayingView: View {
     @EnvironmentObject var player: PlayerEngine
     @State private var showDownloadSheet = false
@@ -27,11 +28,11 @@ struct NowPlayingView: View {
                     if case .success(let image) = phase {
                         image.resizable().scaledToFill()
                             .blur(radius: 70)
-                            .opacity(0.45)
+                            .opacity(0.32)
                     }
                 }
             }
-            LinearGradient(colors: [Color.clear, NT.canvas.opacity(0.9)],
+            LinearGradient(colors: [Color.clear, NT.canvas.opacity(0.92)],
                            startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
@@ -55,7 +56,7 @@ struct NowPlayingContent: View {
         VStack(spacing: 0) {
             if isSheet {
                 Capsule()
-                    .fill(Color.white.opacity(0.35))
+                    .fill(NT.ink3)
                     .frame(width: 34, height: 4)
                     .padding(.top, 9)
                     .padding(.bottom, 4)
@@ -66,14 +67,14 @@ struct NowPlayingContent: View {
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.85))
+                            .foregroundColor(NT.ink)
                     }
                     .frame(width: NT.touchMin, height: NT.touchMin)
                     .accessibilityLabel("收起播放器")
                 } else {
                     Text("正在播放")
                         .font(.ntCap.weight(.semibold))
-                        .foregroundColor(.white.opacity(0.7))
+                        .foregroundColor(NT.ink2)
                 }
                 Spacer()
                 if let source = player.current?.sourceID {
@@ -87,8 +88,8 @@ struct NowPlayingContent: View {
             // 圆形唱片：封面缺失 / 非方图由 ArtworkView 的占位与 scaledToFill 兜底
             ArtworkView(url: player.current?.artworkURL,
                         size: discSize, circular: true)
-                .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
-                .shadow(color: .black.opacity(0.6), radius: 24, x: 0, y: 12)
+                .overlay(Circle().stroke(NT.hairline, lineWidth: 1))
+                .shadow(color: NT.ink3.opacity(0.35), radius: 24, x: 0, y: 12)
                 .rotationEffect(.degrees(rotating ? 360 : 0))
                 .animation(reduceMotion ? nil :
                             Animation.linear(duration: 24).repeatForever(autoreverses: false),
@@ -102,12 +103,12 @@ struct NowPlayingContent: View {
 
             Text(player.current?.title ?? "未在播放")
                 .font(.title2.weight(.bold))
-                .foregroundColor(.white)
+                .foregroundColor(NT.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Text(player.current?.artist ?? "")
                 .font(.ntSub)
-                .foregroundColor(.white.opacity(0.62))
+                .foregroundColor(NT.ink2)
                 .lineLimit(1)
 
             // 胶囊行：来源 / 音质（可点开下载 sheet）/ 倍速 / 下载状态
@@ -139,7 +140,7 @@ struct NowPlayingContent: View {
                     Text(timeString(player.duration))
                 }
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(.white.opacity(0.6))
+                .foregroundColor(NT.ink2)
             }
             .padding(.horizontal, 26)
             .padding(.top, 14)
@@ -152,7 +153,8 @@ struct NowPlayingContent: View {
                 .accessibilityLabel("上一首")
                 Button { player.toggle() } label: {
                     ZStack {
-                        Circle().fill(Color.white).frame(width: 64, height: 64)
+                        // 圆形主按钮：用 ink 作底、canvas 作图标色，深浅两套下都保持反差
+                        Circle().fill(NT.ink).frame(width: 64, height: 64)
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 24))
                             .foregroundColor(NT.canvas)
@@ -164,7 +166,7 @@ struct NowPlayingContent: View {
                 }
                 .accessibilityLabel("下一首")
             }
-            .foregroundColor(.white)
+            .foregroundColor(NT.ink)
             .padding(.vertical, 16)
 
             // 底部功能行：下载键可用（v2.1 修正），AirPlay 用 MPVolumeView
@@ -182,7 +184,7 @@ struct NowPlayingContent: View {
                 Button { showDownloadSheet = true } label: {
                     Image(systemName: "arrow.down.circle")
                         .padding(5)
-                        .background(Color.white.opacity(0.16))
+                        .background(NT.surface2)
                         .clipShape(RoundedRectangle(cornerRadius: 7))
                 }
                 .accessibilityLabel("下载当前歌曲")
@@ -200,7 +202,7 @@ struct NowPlayingContent: View {
                 .accessibilityLabel("播放队列")
             }
             .font(.system(size: 17))
-            .foregroundColor(.white.opacity(0.82))
+            .foregroundColor(NT.ink)
             .padding(.horizontal, 26)
             .padding(.top, 6)
 
@@ -235,13 +237,13 @@ struct NowPlayingContent: View {
     private func toast(_ text: String) -> some View {
         Text(text)
             .font(.ntCap2)
-            .foregroundColor(.white)
+            .foregroundColor(NT.ink)
             .lineLimit(2)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(Color.black.opacity(0.6))
+            .background(NT.surface2)
             .overlay(RoundedRectangle(cornerRadius: 9)
-                .stroke(Color.white.opacity(0.2), lineWidth: 0.5))
+                .stroke(NT.hairline, lineWidth: 0.5))
             .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 

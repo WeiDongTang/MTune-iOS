@@ -21,8 +21,13 @@ final class AppServices {
     #endif
 
     private init() {
+        // 显式赋值，避免依赖带默认值的成员构造器参数推断
+        var initialConfig = SynologyConfig()
+        initialConfig.transportMode = SynologyTransportMode(
+            rawValue: UserDefaults.standard.string(forKey: "nt.nas.transport") ?? ""
+        ) ?? .auto
         let client = SynologyClient(
-            config: SynologyConfig(),
+            config: initialConfig,
             credential: { KeychainStore.shared.readNASPassword() }
         )
         let library = SynologyLibrary(client: client)
@@ -39,7 +44,8 @@ final class AppServices {
         metadataProvider.register(nasMeta)
 
         #if !NASTUNE_APPSTORE
-        // 第三方：只负责 ID + 音质 → 播放直链；元数据由可插拔 Provider 提供
+        // 第三方：只负责 ID + 音质 → 播放直链；元数据由可插拔 Provider 提供。
+        // 所有平台源共享一个 LXRuntime，运行时内部装载多个自定义源脚本并按策略换源。
         let runtime = LXRuntime(apiKeyProvider: {
             KeychainStore.shared.readString(service: "cn.nastune.lx", account: "apikey")
         })
@@ -47,10 +53,15 @@ final class AppServices {
             let source = LXSource(
                 sourceID: sid,
                 runtime: runtime,
-                scriptProvider: { LXScriptSource.current() }
+                autoSwitchProvider: {
+                    UserDefaults.standard.object(forKey: "nt.source.autoSwitch") as? Bool ?? true
+                }
             )
             registry.register(source)
         }
+        // 启动时从磁盘快照预装载（导入过音源即可直接播放，无需先进入设置页）
+        runtime.reload(scripts: CustomSourceStore.diskEnabledScripts(),
+                       autoSwitch: UserDefaults.standard.object(forKey: "nt.source.autoSwitch") as? Bool ?? true)
         self.lxRuntime = runtime
         #endif
 
@@ -67,6 +78,15 @@ final class AppServices {
     func applyConfiguration(_ config: SynologyConfig) {
         synologyClient.update(config: config)
     }
+
+    #if !NASTUNE_APPSTORE
+    /// 自定义源管理页增删改/启用后调用：把最新已启用脚本重新装载进运行时。
+    /// 参数均为纯值，可安全跨并发边界传递。
+    func reloadCustomSources(_ scripts: [(id: String, name: String, script: String)],
+                             autoSwitch: Bool) {
+        lxRuntime.reload(scripts: scripts, autoSwitch: autoSwitch)
+    }
+    #endif
 
     /// 扫描完成后喂给本地索引，供统一搜索聚合去重
     func updateLocalIndex(_ tracks: [Track]) {

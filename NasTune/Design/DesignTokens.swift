@@ -1,31 +1,79 @@
 import SwiftUI
+import UIKit
 
-// MARK: - Design Tokens (v2.1)
+// MARK: - Design Tokens (v2.2)
 // 规则：红色只表示「此刻正在播放」；能力状态一律用中性灰阶 + 线型 + 文案表达，不靠颜色。
-// 全部使用 iOS 15/16 可用 API，避免 iOS 17 专属能力。
+// v2.2：全部颜色改为「动态色」——用 UIColor(dynamicProvider:) 把深/浅两套色板封装进同一个
+//       Color 值，随 .preferredColorScheme 自动解析。这样「设置 → 主题模式」能真正切换，
+//       且所有 NT.xxx 调用点（10 个视图文件）无需改动一行。
+// 全部使用 iOS 15/16 可用 API（Color(uiColor:) / UIColor 动态 provider），避免 iOS 17 专属能力。
 
 enum NT {
-    // 背景层级（深色 OLED 路线）
-    static let canvas      = Color(red: 0.039, green: 0.043, blue: 0.051)   // #0A0A0C
-    static let surface     = Color(red: 0.086, green: 0.090, blue: 0.102)   // #16171A
-    static let surface2    = Color(red: 0.129, green: 0.133, blue: 0.149)   // #212226
-    static let hairline     = Color.white.opacity(0.10)
-    static let line2        = Color.white.opacity(0.06)
 
-    // 文字
-    static let ink          = Color.white.opacity(0.94)
-    static let ink2         = Color.white.opacity(0.62)
-    static let ink3         = Color.white.opacity(0.38)
+    // MARK: 动态色构造
+    private static func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> UIColor {
+        UIColor(red: r, green: g, blue: b, alpha: a)
+    }
 
-    // 品牌与语义
-    static let brand        = Color(red: 0.357, green: 0.357, blue: 0.839)  // 靛蓝 #5B5BD6
-    static let brandSoft    = Color(red: 0.357, green: 0.357, blue: 0.839).opacity(0.18)
-    static let brandSolid   = Color(red: 0.357, green: 0.357, blue: 0.839).opacity(0.75)
-    static let playing      = Color(red: 0.898, green: 0.282, blue: 0.302)  // 红：仅播放态
-    static let amber        = Color(red: 0.945, green: 0.678, blue: 0.220)  // 唯一警示色
-    static let amberSoft    = Color(red: 0.945, green: 0.678, blue: 0.220).opacity(0.16)
+    /// 把深色 / 浅色两份 UIColor 封成一个会随 traitCollection 自动解析的 SwiftUI Color。
+    /// 注意：返回值仍是 static let 常量，但内部是动态色，切换主题时无需重建视图层级。
+    private static func adaptive(dark: UIColor, light: UIColor) -> Color {
+        Color(uiColor: UIColor { trait in
+            trait.userInterfaceStyle == .dark ? dark : light
+        })
+    }
 
-    // 尺寸
+    // MARK: 背景层级
+    // 深色走 OLED 路线（#0A0A0C / #16171A / #212226）；浅色走系统分组灰 + 白卡片。
+    static let canvas = adaptive(
+        dark:  rgb(0.039, 0.043, 0.051),                 // #0A0A0C
+        light: rgb(0.949, 0.949, 0.969))                // #F2F2F7
+    static let surface = adaptive(
+        dark:  rgb(0.086, 0.090, 0.102),                // #16171A
+        light: rgb(1.000, 1.000, 1.000))                // #FFFFFF
+    static let surface2 = adaptive(
+        dark:  rgb(0.129, 0.133, 0.149),                // #212226
+        light: rgb(0.912, 0.912, 0.933))                // #E9E9EE
+    static let hairline = adaptive(
+        dark:  rgb(1, 1, 1, 0.10),
+        light: rgb(0, 0, 0, 0.12))
+    static let line2 = adaptive(
+        dark:  rgb(1, 1, 1, 0.06),
+        light: rgb(0, 0, 0, 0.06))
+
+    // MARK: 文字
+    static let ink = adaptive(
+        dark:  rgb(1, 1, 1, 0.94),
+        light: rgb(0, 0, 0, 0.88))
+    static let ink2 = adaptive(
+        dark:  rgb(1, 1, 1, 0.62),
+        light: rgb(0, 0, 0, 0.56))
+    static let ink3 = adaptive(
+        dark:  rgb(1, 1, 1, 0.38),
+        light: rgb(0, 0, 0, 0.38))
+
+    // MARK: 品牌与语义
+    // 品牌靛蓝在浅色下略微加深，保证白底上的对比度 ≥ 4.5:1。
+    static let brand = adaptive(
+        dark:  rgb(0.357, 0.357, 0.839),                // #5B5BD6
+        light: rgb(0.286, 0.286, 0.722))                // #4949B8
+    static let brandSoft = adaptive(
+        dark:  rgb(0.357, 0.357, 0.839, 0.18),
+        light: rgb(0.286, 0.286, 0.722, 0.12))
+    static let brandSolid = adaptive(
+        dark:  rgb(0.357, 0.357, 0.839, 0.75),
+        light: rgb(0.286, 0.286, 0.722, 0.80))
+    static let playing = adaptive(
+        dark:  rgb(0.898, 0.282, 0.302),                // 红：仅播放态
+        light: rgb(0.831, 0.216, 0.239))
+    static let amber = adaptive(
+        dark:  rgb(0.945, 0.678, 0.220),                // 唯一警示色
+        light: rgb(0.706, 0.424, 0.020))                // 浅色下加深以保证可读
+    static let amberSoft = adaptive(
+        dark:  rgb(0.945, 0.678, 0.220, 0.16),
+        light: rgb(0.706, 0.424, 0.020, 0.12))
+
+    // MARK: 尺寸（与主题无关）
     static let cardRadius: CGFloat   = 14
     static let pillRadius: CGFloat   = 9
     static let touchMin: CGFloat      = 44
@@ -60,4 +108,9 @@ struct NTCard: ViewModifier {
 
 extension View {
     func ntCard() -> some View { modifier(NTCard()) }
+
+    /// 让列表 / 根背景跟随主题（替代散落各处的 Color 硬编码）。
+    func ntCanvasBackground() -> some View {
+        background(NT.canvas.ignoresSafeArea())
+    }
 }

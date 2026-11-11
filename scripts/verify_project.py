@@ -113,6 +113,7 @@ EXPECTED = {
     'DownloadDestination','DownloadState','DownloadTask','PlayerError','SynologyFile',
     'SynologyAPIInfo','SynologyConfig','SynologyClient','SynologyLibrary',
     'LocalMetadataParser','SynologySource','SynologyMetadataSource',
+    'SynologyTransportMode','ActiveSynologyTransport','AudioStationSong',
     'MetadataProvider','TrackMetadataSource','LXRuntime','LXSource','LXScriptSource',
     'SourceRegistry','TrackSource','MetadataProviding','PlaybackResolving',
     'DownloadResolving','SynologyServing','PlaybackResolver','AuthResourceLoader',
@@ -121,10 +122,12 @@ EXPECTED = {
     'AppServices','KeychainStore','KeychainReading','ArtworkCache','NT','NTCard',
     'SourcePill','ChipStyle','StatusChip','StatusBanner','EmptyStateView',
     'ArtworkView','TrackRowView','MiniPlayerView','AirPlayButton',
-    'RootView','PhoneRootView','PadRootView','NTTab','PadSection',
+    'RootView','PhoneRootView','PadRootView','NTTab','PadSection','NetworkStatusBanner',
     'LibraryView','SearchView','SearchHistory','OfflineView','OfflineSegment',
     'SettingsView','NowPlayingView','NowPlayingContent','PadNowPlayingPanel',
     'QueueView','DownloadSheet','NasTuneApp','AppDelegate','CarPlaySceneDelegate',
+    'NetworkMonitor','LocalNetworkProbe','OnboardingView',
+    'CustomSourceStore','LXCustomSource','SourceImportError','CustomSourceManageView',
 }
 missing = sorted(EXPECTED - definitions)
 if missing:
@@ -158,19 +161,26 @@ try:
     with open('NasTune/Config/Info.plist', 'rb') as f:
         plist = plistlib.load(f)
     for key in ['CFBundleIdentifier', 'UIBackgroundModes', 'ITSAppUsesNonExemptEncryption',
-                'UILaunchScreen', 'NSLocalNetworkUsageDescription']:
+                'UILaunchScreen', 'NSLocalNetworkUsageDescription', 'NSBonjourServices']:
         if key not in plist:
             errors.append(f'Info.plist 缺少 {key}')
     if 'audio' not in plist.get('UIBackgroundModes', []):
         errors.append('Info.plist 未开启后台音频')
+    if not plist.get('NSBonjourServices'):
+        errors.append('Info.plist NSBonjourServices 为空（本地网络权限无法被主动触发）')
 except Exception as e:
     errors.append(f'Info.plist 解析失败：{e}')
 
 wf = open('.github/workflows/build-unsigned-ipa.yml', encoding='utf-8').read()
-for token in ['macos-14', 'xcodegen generate', 'CODE_SIGNING_ALLOWED=NO',
+for token in ['macos-latest', 'xcodegen generate', 'CODE_SIGNING_ALLOWED=NO',
               'upload-artifact@v4', 'NasTune-unsigned.ipa', 'xcodebuild']:
     if token not in wf:
         errors.append(f'CI 工作流缺少关键步骤：{token}')
+# 反向护栏：macos-14 镜像已于 2026-11-02 被 GitHub 正式退役，
+# 使用它会导致 job 无法分配 runner 并被立即 cancelled（runner_id=0、0 steps）。
+import re as _re
+if _re.search(r'^\s*runs-on:\s*macos-14\b', wf, _re.M):
+    errors.append('CI 工作流仍使用已退役的 macos-14 runner，请改为 macos-latest / macos-15 / macos-26')
 
 # 资源
 for f in ['NasTune/Assets.xcassets/AppIcon.appiconset/Contents.json',
@@ -187,7 +197,8 @@ print('=' * 66)
 for line in info:
     if line:
         print('  · ' + line)
-print(f'  · 编译隔离文件：LXRuntime.swift / LXSource.swift（#if !NASTUNE_APPSTORE）')
+print('  · 编译隔离文件：LXRuntime / LXSource / CustomSourceStore / CustomSourceManageView'
+      '（#if !NASTUNE_APPSTORE，App Store 变体彻底移除第三方音源模块）')
 print()
 if warnings:
     print(f'警告 {len(warnings)} 条：')

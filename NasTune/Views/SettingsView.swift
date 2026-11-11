@@ -1,29 +1,31 @@
 import SwiftUI
-import Combine
-import UniformTypeIdentifiers
 
-// MARK: ④ 设置：inset 分组 / 音源管理 / 健康状态 / 下载与归档
+// MARK: ④ 设置：外观 / 群晖连接（三通道）/ 网络与权限 / 下载归档 / 音源 / 车载
 struct SettingsView: View {
     @EnvironmentObject var settings: SettingsStore
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var downloads: DownloadManager
+    @EnvironmentObject var network: NetworkMonitor
 
     @State private var password = ""
     @State private var apiKey = ""
-    @State private var scriptText = ""
-    @State private var showImporter = false
     @State private var message: String?
-
-    private var allowedTypes: [UTType] { [.plainText, .text] }
+    @State private var showOnboarding = false
+    @State private var activeTransport: ActiveSynologyTransport = .unknown
+    @State private var transportNote = "尚未执行通道探测。"
 
     var body: some View {
         List {
-            Section("外观") {
+            Section {
                 Picker("主题模式", selection: $settings.themeMode) {
                     ForEach(ThemeMode.allCases) { mode in
                         Text(mode.label).tag(mode)
                     }
                 }
+            } header: {
+                Text("外观")
+            } footer: {
+                Text("深色 / 浅色为两套独立色板，切换后整个 App（含全屏播放器）即时生效；「跟随系统」随系统外观自动变化。")
             }
 
             Section {
@@ -39,7 +41,7 @@ struct SettingsView: View {
                     settings.saveNASPassword(password)
                     password = ""
                     message = "密码已存入 Keychain"
-                    Task { await library.refresh() }
+                    Task { await library.refresh(); await refreshTransport() }
                 }
                 .foregroundColor(NT.brand)
                 HStack {
@@ -59,8 +61,62 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("群晖 NAS 连接")
+            }
+
+            Section {
+                Picker("连接方式", selection: $settings.transportMode) {
+                    ForEach(SynologyTransportMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .onChange(of: settings.transportMode) { _ in
+                    Task { await library.refresh(); await refreshTransport() }
+                }
+                HStack {
+                    Text("当前生效通道")
+                    Spacer()
+                    Text(activeTransport.rawValue)
+                        .font(.ntCap)
+                        .foregroundColor(activeTransport == .unavailable ? NT.amber : NT.ink2)
+                }
+                Text(settings.transportMode.detail)
+                    .font(.ntCap2).foregroundColor(NT.ink3)
+                Text(transportNote)
+                    .font(.ntCap2).foregroundColor(NT.ink3)
+                Button("重新探测通道") {
+                    Task { await refreshTransport(forceScan: true) }
+                }
+                .foregroundColor(NT.brand)
+            } header: {
+                Text("连接方式（可切换，不必依赖 WebDAV）")
             } footer: {
-                Text("播放流走 WebDAV（原生 Range），索引走 File Station 自建。Audio Station 仅作可选增强，不依赖其私有 Web API。")
+                Text("Audio Station 的 SYNO.AudioStation.* 属非官方接口：需安装并启用套件，DSM 升级后可能变化，且新增文件需手动重建索引。WebDAV 通道不依赖套件，上传后重扫目录即可立即可见。")
+            }
+
+            Section {
+                HStack {
+                    Image(systemName: network.isReachable ? "wifi" : "wifi.slash")
+                        .foregroundColor(network.isReachable ? NT.brand : NT.amber)
+                    Text("网络状态")
+                    Spacer()
+                    Text(network.statusText).font(.ntCap).foregroundColor(NT.ink2)
+                }
+                Button {
+                    LocalNetworkProbe.shared.trigger { message = "已发起本地网络权限申请" }
+                } label: {
+                    Label("重新申请本地网络权限", systemImage: "hand.raised")
+                }
+                .foregroundColor(NT.brand)
+                Button {
+                    showOnboarding = true
+                } label: {
+                    Label("重新查看首次启动引导", systemImage: "questionmark.circle")
+                }
+                .foregroundColor(NT.brand)
+            } header: {
+                Text("网络与权限")
+            } footer: {
+                Text("iOS 没有「首次启动统一申请上网权限」的弹窗：公网访问（第三方音源）无需授权，只有访问局域网 NAS 才会弹「本地网络」权限。若无法联网，请到系统「设置 → 无线数据」确认已允许 NasTune。")
             }
 
             Section {
@@ -97,16 +153,16 @@ struct SettingsView: View {
                 }
                 .foregroundColor(NT.brand)
 
-                Button("导入音源脚本 (.js)") { showImporter = true }
-                    .foregroundColor(NT.brand)
-
-                TextEditor(text: $scriptText)
-                    .frame(height: 88)
-                    .font(.system(size: 11, design: .monospaced))
-                Button("保存粘贴的脚本") {
-                    guard !scriptText.isEmpty else { return }
-                    settings.importScript(scriptText)
-                    message = "脚本已保存到 Keychain（运行时导入，不从网络下载）"
+                Button {
+                    NotificationCenter.default.post(name: .ntOpenCustomSources, object: nil)
+                } label: {
+                    HStack {
+                        Label("自定义源管理", systemImage: "square.stack.3d.up")
+                        Spacer()
+                        Text("\(CustomSourceStore.shared.sources.count) 个源")
+                            .font(.ntCap).foregroundColor(NT.ink3)
+                        Image(systemName: "chevron.right").font(.caption).foregroundColor(NT.ink3)
+                    }
                 }
                 .foregroundColor(NT.brand)
 
@@ -116,16 +172,10 @@ struct SettingsView: View {
                     Text(settings.hasAPIKey ? "已设置" : "未设置")
                         .foregroundColor(settings.hasAPIKey ? NT.ink2 : NT.amber)
                 }
-                HStack {
-                    Text("音源脚本")
-                    Spacer()
-                    Text(settings.hasImportedScript ? "已导入" : "未导入")
-                        .foregroundColor(settings.hasImportedScript ? NT.ink2 : NT.amber)
-                }
             } header: {
                 Text("音源管理")
             } footer: {
-                Text("音源脚本必须符合 App Store 2.5.2：随二进制打包或用户运行时自行导入，绝不在线下载执行。App Store 版会彻底移除本模块。")
+                Text("在「自定义源管理」里可导入多个脚本、从 URL 更新、启用/停用，并开启自动切换音源。脚本只存本机沙盒。App Store 版编译期移除本模块。")
             }
 
             Section("音源健康") {
@@ -155,7 +205,7 @@ struct SettingsView: View {
             }
 
             Section("关于") {
-                HStack { Text("版本"); Spacer(); Text("0.1.0 · iOS 16+").foregroundColor(NT.ink3) }
+                HStack { Text("版本"); Spacer(); Text("0.2.0 · iOS 16+").foregroundColor(NT.ink3) }
                 HStack { Text("分发"); Spacer(); Text("未签名 / Sideload").foregroundColor(NT.ink3) }
                 Text("鸣谢 LX Music 及自定义音源脚本作者。第三方内容仅供个人使用。")
                     .font(.ntCap2)
@@ -171,28 +221,22 @@ struct SettingsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.large)
-        .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: allowedTypes,
-                      allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                if let text = try? String(contentsOf: url, encoding: .utf8) {
-                    scriptText = text
-                    settings.importScript(text)
-                    message = "脚本已导入"
-                } else {
-                    message = "无法读取脚本文件"
-                }
-            case .failure(let error):
-                message = error.localizedDescription
-            }
+        .sheet(isPresented: $showOnboarding) {
+            OnboardingView()
+                .environmentObject(settings)
+                .environmentObject(network)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .ntOpenSettings)) { _ in
-            // 预留：iPhone 上由外部触发切换到设置 Tab
+        .task { await refreshTransport() }
+    }
+
+    /// 读取当前实际生效通道（自动模式会真实探测 Audio Station 并降级）
+    private func refreshTransport(forceScan: Bool = false) async {
+        let client = AppServices.shared.synologyClient
+        if forceScan {
+            await client.resolveTransport()
         }
+        activeTransport = client.activeTransport
+        transportNote = client.transportNote
     }
 
     private func healthText(_ state: HealthState) -> String {

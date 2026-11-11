@@ -3,22 +3,49 @@
 import Foundation
 @preconcurrency import JavaScriptCore
 
-// MARK: - LX 音源脚本运行时（JavaScriptCore 宿主）
+// MARK: - LX 音源脚本运行时（JavaScriptCore 宿主，v2.2 多源版）
 /// 复刻洛雪音乐自定义音源的 globalThis.lx 事件协议。
-/// 合规要点（App Store 2.5.2）：脚本必须随二进制打包 / 用户运行时自行导入，
-/// 绝不由 App 在线下载执行。AppStore target 通过 NASTUNE_APPSTORE 编译条件彻底移除本模块。
-/// 并发契约：JSContext/JSValue 不是 Sendable，本类所有脚本调用都收敛到私有串行队列
-/// `queue` 上执行；跨 actor 只传递纯值参数与 CheckedContinuation，故声明 @unchecked Sendable。
+/// v2.2：支持同时装载多个自定义源脚本（对应「自定义源管理」列表）、按源路由 musicUrl，
+///       并在「自动切换音源」开启时，首个源失败后依次尝试其它已启用源。
+/// 合规：仅 Sideload 变体编译本文件；App Store 变体由 NASTUNE_APPSTORE 编译条件整块移除，
+///       不存在「在线下载脚本执行」的合规问题。URL 导入只在 Sideload 变体可用。
+/// 并发契约：JSContext/JSValue 非 Sendable，全部经 @unchecked Sendable 盒子承载，
+///          且只在私有串行队列 `queue` 上访问；跨 actor 只传纯值参数与 CheckedContinuation。
 final class LXRuntime: @unchecked Sendable {
 
-    /// JSContext / JSValue 非 Sendable。用显式 @unchecked Sendable 的盒子承载，
-    /// 保证跨并发闭包只传递该盒子，且盒内对象只在私有串行队列 `queue` 上访问。
+    /// 单个已装载脚本的 JS 对象盒子（每个源一个独立 JSContext，互不污染全局 lx）
     private final class JSInvocationBox: @unchecked Sendable {
         let context: JSContext?
         let handler: JSValue?
-        init(context: JSContext?, handler: JSValue?) {
+        let name: String
+        let id: String
+        init(context: JSContext?, handler: JSValue?, name: String, id: String) {
             self.context = context
             self.handler = handler
+            self.name = name
+            self.id = id
+        }
+    }
+
+    /// 装载期临时持有每个 context 注册进来的 musicUrl handler
+    private final class HandlerHolder: @unchecked Sendable {
+        var handler: JSValue?
+    }
+
+    /// 保证 CheckedContinuation 只被 resume 一次（回调 / 直接返回 / 超时三者竞争）
+    private final class CompletionGuard: @unchecked Sendable {
+        private let lock = NSLock()
+        private var finished = false
+        private let body: (Result<URL, Error>) -> Void
+
+        init(_ body: @escaping (Result<URL, Error>) -> Void) { self.body = body }
+
+        func finish(_ result: Result<URL, Error>) {
+            lock.lock()
+            guard !finished else { lock.unlock(); return }
+            finished = true
+            lock.unlock()
+            body(result)
         }
     }
 
@@ -27,89 +54,159 @@ final class LXRuntime: @unchecked Sendable {
         case scriptFailed(String)
         case noMusicUrlHandler
         case timeout
+        case noEnabledScript
 
         var errorDescription: String? {
             switch self {
             case .contextUnavailable: return "JS 运行时不可用"
             case .scriptFailed(let m): return "音源脚本异常：\(m)"
-            case .noMusicUrlHandler: return "音源未注册 musicUrl"
-            case .timeout: return "音源解析超时"
+            case .noMusicUrlHandler:  return "音源未注册 musicUrl"
+            case .timeout:            return "音源解析超时"
+            case .noEnabledScript:    return "尚未导入或启用任何自定义音源"
             }
         }
     }
 
-    private var context: JSContext?
-    private var musicUrlHandler: JSValue?
-    private var apiKeyProvider: () -> String?
+    /// 解析结果：除直链外带上实际命中的源名，供 UI 显示「已自动切换」
+    struct Resolved {
+        let url: URL
+        let sourceName: String
+    }
+
+    private var boxes: [JSInvocationBox] = []
+    private var autoSwitch: Bool = true
+    private let apiKeyProvider: () -> String?
     private let queue = DispatchQueue(label: "cn.nastune.lxruntime", qos: .userInitiated)
 
     init(apiKeyProvider: @escaping () -> String?) {
         self.apiKeyProvider = apiKeyProvider
     }
 
-    /// 装载脚本（来源：Bundle 内置占位脚本或用户运行时导入；绝不在线下载）
-    func load(script: String) throws {
-        guard let ctx = JSContext() else { throw RuntimeError.contextUnavailable }
-        ctx.exceptionHandler = { _, exception in
-            NSLog("NasTune LX JS exception: \(exception?.toString() ?? "unknown")")
-        }
-        installHostAPIs(on: ctx)
-        context = ctx
-        ctx.evaluateScript(script)
-        if let ex = ctx.exception { throw RuntimeError.scriptFailed(ex.toString()) }
-        guard musicUrlHandler != nil else { throw RuntimeError.noMusicUrlHandler }
-    }
-
-    /// 调用脚本的 musicUrl(source, songId, quality) → 换取播放直链
-    /// 自研运行时不经过洛雪移动端，因此不受其「4 档白名单」限制，全档位可传。
-    func getMusicUrl(source: String, songId: String, quality: String,
-                     timeout: TimeInterval = 12) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
-            // 在 @Sendable 闭包外把 JS 对象装进 Sendable 盒子，闭包只捕获盒子与纯值参数。
-            let box = JSInvocationBox(context: self.context, handler: self.musicUrlHandler)
-            queue.async {
-                guard box.context != nil, let handler = box.handler else {
-                    continuation.resume(throwing: RuntimeError.noMusicUrlHandler)
-                    return
+    /// 重新装载全部已启用脚本（编辑/启用/删除/刷新后由 UI 层触发）
+    /// - Parameter autoSwitch: 对应「自动切换音源」开关；关闭时只用第一个启用的源
+    func reload(scripts: [(id: String, name: String, script: String)], autoSwitch: Bool) {
+        queue.sync {
+            self.autoSwitch = autoSwitch
+            self.boxes.removeAll()
+            for item in scripts {
+                guard let context = JSContext() else { continue }
+                context.exceptionHandler = { _, exception in
+                    NSLog("NasTune LX JS exception [\(item.name)]: \(exception?.toString() ?? "unknown")")
                 }
-                let payload: [String: Any] = [
-                    "source": source,
-                    "songId": songId,
-                    "quality": quality
-                ]
-                // 洛雪协议：musicUrl 通过回调返回；兼容直接返回 Promise / String 的自定义脚本
-                let callback: @convention(block) (JSValue?) -> Void = { value in
-                    let str = value?.toString()
-                    if let str = str, let url = URL(string: str), url.scheme != nil {
-                        continuation.resume(returning: url)
-                    } else {
-                        continuation.resume(throwing: PlayerError.linkExpired)
-                    }
+                let holder = HandlerHolder()
+                installHostAPIs(on: context, holder: holder, scriptName: item.name)
+                context.evaluateScript(item.script)
+                if context.exception == nil, let handler = holder.handler {
+                    boxes.append(JSInvocationBox(context: context, handler: handler,
+                                                 name: item.name, id: item.id))
                 }
-                let args: [Any] = [payload, callback as Any]
-                let result = handler.call(withArguments: args)
-
-                if let direct = result?.toString(),
-                   let url = URL(string: direct), url.scheme != nil,
-                   !direct.hasPrefix("undefined"), !direct.hasPrefix("[object") {
-                    // 直接返回 URL 的脚本（非回调式），立即完成
-                    continuation.resume(returning: url)
-                }
-                // 回调式脚本由 callback 完成；超时保护交给外层 Task
             }
         }
     }
 
-    // MARK: - globalThis.lx 宿主 API
-    private func installHostAPIs(on ctx: JSContext) {
+    /// 单脚本兼容入口（旧调用点 / 测试替身）
+    func load(script: String) throws {
+        guard let context = JSContext() else { throw RuntimeError.contextUnavailable }
+        let holder = HandlerHolder()
+        installHostAPIs(on: context, holder: holder, scriptName: "自定义音源")
+        context.evaluateScript(script)
+        if let ex = context.exception { throw RuntimeError.scriptFailed(ex.toString()) }
+        guard let handler = holder.handler else { throw RuntimeError.noMusicUrlHandler }
+        queue.sync {
+            boxes = [JSInvocationBox(context: context, handler: handler,
+                                     name: "自定义音源", id: "single")]
+        }
+    }
+
+    var loadedSourceNames: [String] {
+        queue.sync { boxes.map { $0.name } }
+    }
+
+    var hasLoadedScripts: Bool {
+        queue.sync { !boxes.isEmpty }
+    }
+
+    // MARK: 解析（自动切换音源）
+    func getMusicUrlDetailed(source: String, songId: String, quality: String,
+                             timeout: TimeInterval = 12) async throws -> Resolved {
+        let snapshot: [JSInvocationBox] = queue.sync { boxes }
+        guard !snapshot.isEmpty else { throw RuntimeError.noEnabledScript }
+        let candidates = autoSwitch ? snapshot : Array(snapshot.prefix(1))
+
+        var lastError: Error = RuntimeError.noMusicUrlHandler
+        for box in candidates {
+            do {
+                let url = try await invoke(box: box, source: source, songId: songId,
+                                           quality: quality, timeout: timeout)
+                return Resolved(url: url, sourceName: box.name)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// 兼容旧签名
+    func getMusicUrl(source: String, songId: String, quality: String,
+                     timeout: TimeInterval = 12) async throws -> URL {
+        try await getMusicUrlDetailed(source: source, songId: songId,
+                                      quality: quality, timeout: timeout).url
+    }
+
+    // MARK: 单个源的一次调用（带超时，避免坏脚本阻塞自动切换）
+    private func invoke(box: JSInvocationBox, source: String, songId: String,
+                        quality: String, timeout: TimeInterval) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            // CompletionGuard 保证只 resume 一次；超时与结果竞争时后者自然被忽略
+            let guardBox = CompletionGuard { result in
+                switch result {
+                case .success(let url): continuation.resume(returning: url)
+                case .failure(let error): continuation.resume(throwing: error)
+                }
+            }
+            queue.asyncAfter(deadline: .now() + timeout) {
+                guardBox.finish(.failure(RuntimeError.timeout))
+            }
+
+            queue.async {
+                guard box.context != nil, let handler = box.handler else {
+                    guardBox.finish(.failure(RuntimeError.noMusicUrlHandler))
+                    return
+                }
+                let payload: [String: Any] = [
+                    "source": source, "songId": songId, "quality": quality
+                ]
+                let callback: @convention(block) (JSValue?) -> Void = { value in
+                    let str = value?.toString()
+                    if let str = str, let url = URL(string: str), url.scheme != nil, !str.isEmpty {
+                        guardBox.finish(.success(url))
+                    } else {
+                        guardBox.finish(.failure(PlayerError.linkExpired))
+                    }
+                }
+                let result = handler.call(withArguments: [payload, callback as Any])
+                if let direct = result?.toString(),
+                   let url = URL(string: direct), url.scheme != nil,
+                   !direct.hasPrefix("undefined"), !direct.hasPrefix("[object") {
+                    guardBox.finish(.success(url))
+                }
+                // 回调式脚本由 callback 完成；超时由 asyncAfter 兜底
+            }
+        }
+    }
+
+    // MARK: - globalThis.lx 宿主 API（每个 context 独立一套）
+    private func installHostAPIs(on ctx: JSContext, holder: HandlerHolder, scriptName: String) {
         let lx = JSValue(newObjectIn: ctx)
 
         lx?.setValue("2.0.0", forProperty: "version")
         lx?.setValue("mobile", forProperty: "env")
-        lx?.setValue(JSValue(newObjectIn: ctx), forProperty: "currentScriptInfo")
+        let info = JSValue(newObjectIn: ctx)
+        info?.setValue(scriptName, forProperty: "name")
+        lx?.setValue(info, forProperty: "currentScriptInfo")
 
-        let onBlock: @convention(block) (String, JSValue) -> Void = { [weak self] event, handler in
-            if event == "musicUrl" { self?.musicUrlHandler = handler }
+        let onBlock: @convention(block) (String, JSValue) -> Void = { event, handler in
+            if event == "musicUrl" { holder.handler = handler }
         }
         lx?.setValue(onBlock, forProperty: "on")
 
@@ -139,7 +236,6 @@ final class LXRuntime: @unchecked Sendable {
         }
         lx?.setValue(requestBlock, forProperty: "request")
 
-        // utils：脚本常用的编码/摘要辅助
         let utils = JSValue(newObjectIn: ctx)
         let b64: @convention(block) (String) -> String = { s in
             Data(s.utf8).base64EncodedString()
@@ -154,7 +250,6 @@ final class LXRuntime: @unchecked Sendable {
 
         ctx.setObject(lx, forKeyedSubscript: "lx" as NSString)
 
-        // 常用全局补充
         ctx.evaluateScript("""
             if (typeof globalThis.lx === 'undefined') { globalThis.lx = lx; }
             if (typeof globalThis.atob === 'undefined') {

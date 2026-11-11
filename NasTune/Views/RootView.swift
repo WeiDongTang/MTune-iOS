@@ -38,6 +38,13 @@ struct RootView: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var settings: SettingsStore
     @EnvironmentObject var downloads: DownloadManager
+    @EnvironmentObject var network: NetworkMonitor
+
+    // 首次启动引导只显示一次（引导页内部会把 completed 置 true，本绑定自动收起）
+    @AppStorage("nt.onboarding.completed") private var onboardingCompleted = false
+    #if !NASTUNE_APPSTORE
+    @State private var showSourceManager = false
+    #endif
 
     var body: some View {
         Group {
@@ -47,10 +54,40 @@ struct RootView: View {
                 PhoneRootView()
             }
         }
+        // 主题：唯一一处驱动点，跟随系统 / 深色 / 浅色
         .preferredColorScheme(preferredScheme)
         .onReceive(settings.$thirdPartyDownloadConfirmed) { value in
             downloads.rightsConfirmed = value
         }
+        // 首次启动引导（iOS 网络/权限说明）
+        .fullScreenCover(isPresented: Binding(
+            get: { !onboardingCompleted },
+            set: { newValue in if !newValue { onboardingCompleted = true } }
+        )) {
+            OnboardingView()
+                .environmentObject(settings)
+                .environmentObject(network)
+        }
+        #if !NASTUNE_APPSTORE
+        .onReceive(NotificationCenter.default.publisher(for: .ntOpenCustomSources)) { _ in
+            showSourceManager = true
+        }
+        .sheet(isPresented: $showSourceManager) {
+            NavigationStack { CustomSourceManageView() }
+                .environmentObject(settings)
+        }
+        #endif
+        // 全局网络状态：无网络 / 仅蜂窝时给明确提示，而不是空白页
+        .overlay(alignment: .top) {
+            if network.shouldShowBanner {
+                NetworkStatusBanner(text: network.bannerText)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(10)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: network.shouldShowBanner)
         .task {
             await library.load()
         }
@@ -68,6 +105,31 @@ struct RootView: View {
         case .dark:   return .dark
         case .light:  return .light
         }
+    }
+}
+
+// MARK: - 网络状态横幅（非阻塞）
+struct NetworkStatusBanner: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "wifi.exclamationmark")
+                .foregroundColor(NT.amber)
+                .font(.caption)
+            Text(text)
+                .font(.ntCap2)
+                .foregroundColor(NT.ink)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(.regularMaterial)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(NT.amber.opacity(0.4), lineWidth: 0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -90,6 +152,9 @@ struct PhoneRootView: View {
             NavigationStack { SettingsView() }
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(NTTab.settings)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .ntOpenSettings)) { _ in
+            tab = .settings
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if player.current != nil {
@@ -143,5 +208,8 @@ struct PadRootView: View {
                 .background(NT.canvas)
         }
         .navigationSplitViewStyle(.balanced)
+        .onReceive(NotificationCenter.default.publisher(for: .ntOpenSettings)) { _ in
+            section = .settings
+        }
     }
 }

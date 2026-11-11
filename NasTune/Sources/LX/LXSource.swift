@@ -2,91 +2,88 @@
 
 import Foundation
 
-// MARK: - 第三方音源适配器
+// MARK: - 第三方音源适配器（v2.2 多源版）
 /// 只负责「给定 songId + quality → 换取播放直链」；曲库元数据由 MetadataProvider 提供。
+/// 多个平台源共享同一个 LXRuntime（内含多个自定义源脚本），由运行时按「自动切换音源」策略
+/// 决定尝试顺序，命中后回报源名用于 UI 反馈。
 final class LXSource: TrackSource {
 
     let sourceID: SourceID
     private(set) var health: SourceHealth
 
     private let runtime: LXRuntime
-    private let scriptProvider: () -> String?
-    private var isLoaded = false
+    private let autoSwitchProvider: () -> Bool
     private let ttl: TimeInterval
 
     init(sourceID: SourceID,
          runtime: LXRuntime,
-         scriptProvider: @escaping () -> String?,
+         autoSwitchProvider: @escaping () -> Bool,
          ttl: TimeInterval = 300) {
         self.sourceID = sourceID
         self.runtime = runtime
-        self.scriptProvider = scriptProvider
+        self.autoSwitchProvider = autoSwitchProvider
         self.ttl = ttl
         self.health = SourceHealth(sourceID: sourceID, state: .degraded,
-                                   detail: "待加载音源脚本", rateLimitRemaining: nil, lastChecked: nil)
+                                   detail: "待导入自定义音源", rateLimitRemaining: nil, lastChecked: nil)
     }
 
     /// 第三方不提供曲库，返回空；曲库元数据来自 MetadataProvider（见 MetadataProvider.swift）
     func fetchLibrary() async throws -> [Track] { [] }
 
     func resolve(ref: TrackRef, quality: MusicQuality?) async throws -> ResolvedPlayback {
-        try ensureLoaded()
+        ensureLoaded()
         let chosen = quality ?? ref.preferredQuality ?? .flac
-        let url = try await runtime.getMusicUrl(
+        let resolved = try await runtime.getMusicUrlDetailed(
             source: sourceID.rawValue,
             songId: ref.nativeID,
             quality: chosen.rawValue
         )
         health = SourceHealth(sourceID: sourceID, state: .healthy,
-                              detail: "直链有效 · TTL \(Int(ttl))s",
+                              detail: "命中 \(resolved.sourceName) · TTL \(Int(ttl))s",
                               rateLimitRemaining: nil, lastChecked: Date())
-        return ResolvedPlayback(url: url, headers: [:], quality: chosen,
+        return ResolvedPlayback(url: resolved.url, headers: [:], quality: chosen,
                                 expiresAt: Date().addingTimeInterval(ttl),
                                 resolvedFrom: sourceID)
     }
 
     func checkHealth() async -> SourceHealth {
-        // 轻量探测：确认脚本已加载且密钥存在；不主动消耗限流额度
-        if !isLoaded { _ = try? ensureLoaded() }
+        if !runtime.hasLoadedScripts { ensureLoaded() }
         return health
     }
 
-    private func ensureLoaded() throws {
-        guard !isLoaded else { return }
-        guard let script = scriptProvider(), !script.isEmpty else {
-            throw PlayerError.scriptNotLoaded
-        }
-        do {
-            try runtime.load(script: script)
-            isLoaded = true
-            health = SourceHealth(sourceID: sourceID, state: .healthy,
-                                  detail: "音源脚本已加载", rateLimitRemaining: nil, lastChecked: Date())
-        } catch {
-            health = SourceHealth(sourceID: sourceID, state: .offline,
-                                  detail: error.localizedDescription,
+    /// 懒加载：源列表由 AppServices 组合根 / 自定义源管理页刷新；这里做一次兜底，
+    /// 保证「导入音源后直接从资料库播放」也能工作。
+    private func ensureLoaded() {
+        guard !runtime.hasLoadedScripts else { return }
+        let scripts = CustomSourceStore.diskEnabledScripts()
+        guard !scripts.isEmpty else {
+            health = SourceHealth(sourceID: sourceID, state: .degraded,
+                                  detail: "尚未导入或启用自定义音源",
                                   rateLimitRemaining: nil, lastChecked: Date())
-            throw error
+            return
         }
+        runtime.reload(scripts: scripts, autoSwitch: autoSwitchProvider())
+        health = SourceHealth(sourceID: sourceID, state: .healthy,
+                              detail: "已装载 \(runtime.loadedSourceNames.count) 个自定义源",
+                              rateLimitRemaining: nil, lastChecked: Date())
     }
 }
 
-// MARK: - 音源脚本来源（合规：绝不在线下载执行）
+// MARK: - 音源脚本来源（Sideload 变体：本地导入 / URL 导入，均只存 App 沙盒）
 enum LXScriptSource {
-    /// Bundle 内置占位脚本（Sideload target 可打包；AppStore target 不含）
+    /// 兼容旧版 Keychain 单一脚本读取（迁移用）
+    static func current() -> String? {
+        if let scripts = CustomSourceStore.diskEnabledScripts().first {
+            return scripts.script
+        }
+        return KeychainStore.shared.readString(service: "cn.nastune.lx", account: "script")
+    }
+
+    /// 内置占位脚本（Sideload target 可打包；AppStore target 不含）
     static func bundled() -> String? {
         guard let url = Bundle.main.url(forResource: "source_placeholder", withExtension: "js"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         return text
-    }
-
-    /// 用户运行时导入（设置页选择本地脚本文件，内容存 Keychain/App 沙盒，不入代码仓库）
-    static func userImported() -> String? {
-        KeychainStore.shared.readString(service: "cn.nastune.lx", account: "script")
-    }
-
-    /// 优先用户导入，其次内置占位
-    static func current() -> String? {
-        userImported() ?? bundled()
     }
 }
 

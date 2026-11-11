@@ -28,6 +28,10 @@ except ImportError:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.environ.get('NASTUNE_REPO', 'WeiDongTang/NasTune-iOS')
 BRANCH = os.environ.get('NASTUNE_BRANCH', 'main')
+MESSAGE = os.environ.get(
+    'NASTUNE_COMMIT_MESSAGE',
+    'feat: NasTune iOS 工程 + 未签名 IPA 构建工作流',
+)
 TOKEN = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN') or ''
 API = 'https://api.github.com'
 
@@ -169,7 +173,7 @@ def main():
     now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
     ident = {'name': 'NasTune CI Bot', 'email': 'bot@nastune.local', 'date': now}
     commit_payload = {
-        'message': 'feat: NasTune iOS 工程 + 未签名 IPA 构建工作流',
+        'message': MESSAGE,
         'tree': tree.json()['sha'],
         'author': ident, 'committer': ident,
     }

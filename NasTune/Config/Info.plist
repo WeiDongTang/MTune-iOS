@@ -50,7 +50,12 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>NasTune 需要访问局域网中的群晖 NAS 以读取和播放你的音乐文件。</string>
+	<string>NasTune 需要访问局域网中的群晖 NAS 以读取和播放你的音乐文件。首次启动时我们会主动申请此权限。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_http._tcp</string>
+		<string>_https._tcp</string>
+	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
