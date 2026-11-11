@@ -58,7 +58,8 @@ enum NASItemKind: Codable, Hashable {
 
 // MARK: - 群晖曲目
 /// 挂在 Song.nasItem 上，随 Song 一起 Codable 持久化（播放队列、收藏、历史都能正确还原）。
-struct NASItem: Codable, Hashable {
+struct NASItem: Codable, Hashable, Identifiable {
+    var id: String { key }
     /// 稳定唯一键（Audio Station: 歌曲 ID；文件层: 完整路径）
     let key: String
     let kind: NASItemKind

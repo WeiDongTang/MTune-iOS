@@ -49,7 +49,7 @@ private enum NASKeychain {
 final class NASService: ObservableObject {
     static let shared = NASService()
 
-    @Published private(set) var connection: NASConnection
+    @Published var connection: NASConnection
     @Published private(set) var items: [NASItem] = []
     @Published private(set) var activeChannel: NASActiveChannel = .unknown
     @Published private(set) var channelNote: String = "尚未连接群晖，或未执行通道探测。"
