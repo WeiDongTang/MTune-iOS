@@ -1,0 +1,25 @@
+# 生成物
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+*.app/
+NasTune.xcodeproj/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+
+# 系统
+.DS_Store
+*.swp
+
+# 敏感资产：绝不入仓
+*.p12
+*.pem
+*.mobileprovision
+*.cer
+.env
+.env.*
+*apikey*
+*secret*

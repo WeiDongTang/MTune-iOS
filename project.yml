@@ -1,0 +1,88 @@
+# NasTune · XcodeGen 工程描述
+# 生成：xcodegen generate --spec project.yml
+# 说明：使用声明式工程描述而非手写 project.pbxproj，避免 UUID / 格式错误导致 CI 反复失败。
+#       零第三方依赖、零 CocoaPods / SPM 包，CI 只需 Xcode + XcodeGen。
+
+name: NasTune
+
+options:
+  bundleIdPrefix: cn.nastune
+  deploymentTarget:
+    iOS: "16.0"
+  groupSortPosition: top
+  createIntermediateGroups: true
+
+# 两个变体共享同一份源码清单：
+#   Debug / Release = Sideload 全功能（NASTUNE_SIDELOAD）
+#   AppStore        = 精简版（NASTUNE_APPSTORE，编译期彻底移除第三方音源模块，非远程开关）
+configs:
+  Debug: debug
+  Release: release
+  AppStore: release
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: "NO"
+    GENERATE_INFOPLIST_FILE: "NO"
+    ALWAYS_SEARCH_USER_PATHS: "NO"
+    CLANG_ENABLE_MODULES: "YES"
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "NASTUNE_SIDELOAD"
+    # 未签名构建：不要求证书 / 描述文件 / Team
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    EXPANDED_CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+    PROVISIONING_PROFILE_SPECIFIER: ""
+  configs:
+    AppStore:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "NASTUNE_APPSTORE"
+
+targets:
+  NasTune:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: NasTune
+    settings:
+      base:
+        INFOPLIST_FILE: "NasTune/Config/Info.plist"
+        PRODUCT_BUNDLE_IDENTIFIER: "cn.nastune.ios.sideload"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon"
+        SWIFT_EMIT_LOC_STRINGS: "YES"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+      configs:
+        AppStore:
+          PRODUCT_BUNDLE_IDENTIFIER: "cn.nastune.ios"
+
+schemes:
+  NasTune:
+    build:
+      targets:
+        NasTune: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  NasTune-AppStore:
+    build:
+      targets:
+        NasTune: all
+    run:
+      config: AppStore
+    archive:
+      config: AppStore
