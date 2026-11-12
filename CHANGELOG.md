@@ -1,5 +1,55 @@
 # MTune 更新日志
 
+## 3.3.4 (build 9)（2026-11-12）
+
+> 本轮只调整「NAS 曲库入口」的位置与呈现方式，不改动 NAS 播放 / 列库 / 封面等逻辑，
+> 也不改动后端（Server 端无需重新部署）；App 需重新构建未签名 IPA。
+
+### 背景：原入口不合理
+
+v3.3.1 起，NAS 曲库是「歌单」页 `ScrollView` 里一个**可拖拽排序的板块卡片**
+（`NASLibrarySection`），夹在「我的歌单 / 最近播放 / 本地音乐库」这些在线歌单板块之间：
+层级偏深、语义上被当成「又一个歌单板块」、且用户可把它排到列表末尾更难找。
+
+经确认后采用方案：**把入口做进「主页 / 精选 / 歌单」三个页面长按标题弹出的
+平台切换菜单里**；做法选「跳转入口」而非「可切换的 source」；入口**常显并显示引导**；
+**保留「我的 → NAS 连接」设置、移除「歌单」页旧板块**。
+
+### 为什么不把 NAS 做成可切换的平台
+
+三个菜单原本每一项是一个在线音源平台（`SearchProvider` / `LibraryProvider`），
+选中只是改 `source` 让当前页面主体重拉对应平台数据。NAS 不是在线平台——它是局域网
+私有曲库，有独立的整页视图（文件夹 / 全部歌曲、封面、连接诊断）。若给它加 case，
+会污染全工程穷举 `switch`、后端「启用平台」下发与缓存链路，且主页 / 精选页切到 NAS
+毫无意义。因此菜单里的 NAS 项只是**跳转打开 `NASView`**，不参与 `source` 切换。
+
+### 改动明细
+
+| 层 | 文件 | 改动 |
+|---|---|---|
+| 新增组件 | `Beans/NAS/NASLibraryEntry.swift` | `NASLibraryPresenter`（全局 `ObservableObject`，延后 0.25s 置位，`confirmationDialog` dismiss 与 sheet present 时序冲突）、`NASLibraryMenu`（菜单标题 / 图标，只读非隔离的 `NASConnection.load()`） |
+| 主页两套菜单 | `RootView.swift`（底部 Tab 长按）、`DiscoverView.swift`（内容区标题长按） | 平台菜单末尾加「NAS 曲库」标准 `Button`；RootView 顶层统一挂 `NASView` sheet |
+| 精选 / 歌单菜单 | `PlaylistSquareView.swift`、`LibraryView.swift` | 同上各加一个标准 `Button`；去掉 `guard providers.count > 1`，保证只剩一个平台时菜单仍可弹（常显） |
+| 移除旧板块 | `SectionOrderStore.swift`、`LibraryView.swift` | `libraryDefaults` 去掉「NAS 曲库」，`ForEach` switch 删掉对应 case，删除 `NASLibrarySection.swift`；`load()` 末尾 `filter { defaults.contains }` 自动剔除老用户已保存顺序里的旧项 |
+| 设置入口 | `ProfileView.swift` | 未改动，「我的 → NAS 连接」保留；曲库页齿轮也仍打开同一设置 |
+
+### 实现上的两个确定性处理
+
+- **不用自定义 View 包菜单项**：`confirmationDialog` 运行时只识别标准 `Button` / `Text`
+  等控件，把菜单项包成自定义 `View` 在部分 iOS 版本上不会被转成菜单项。四个菜单一律
+  内联标准 `Button`，只共享 `NASLibraryMenu.title / icon` 计算。
+- **不读主线程隔离状态**：菜单标题刻意只读非隔离的 `NASConnection.load()`（纯 UserDefaults），
+  不访问 `@MainActor` 的 `NASService.shared`——`confirmationDialog` 的 actions 是非隔离闭包，
+  读主线程隔离属性在严格并发下会报错。实时连接状态 / 曲目数 / 诊断本就在打开后的
+  曲库页内展示，菜单项作为跳转入口只需「去连接 / 已配置」两态即可满足常显引导。
+
+### 兼容与边界
+
+- 最低系统仍为 **iOS 16.0**；本环境无 Xcode，最终以 GitHub Actions 构建结果为准。
+- 未配置 NAS 时，三个菜单项都显示「NAS 曲库 · 去连接」，点进去由 `NASView.emptyConfig`
+  给出「连接你的 NAS」引导与「连接设置」按钮——即用户选择的「常显并显示引导」。
+- 三个页面各自的平台 `source` 切换行为完全不变；NAS 项带 checkmark 逻辑与其它项互不影响。
+
 ## 3.3.3 (build 8)（2026-11-12）
 
 > 本轮针对「NAS 真机反馈」：群晖放不出来、曲库太简陋、iOS 17 进入曲库页慢。只改 App 端，Server 端无需重新部署；App 需重新构建未签名 IPA。

@@ -202,6 +202,8 @@ struct RootView: View {
     @State private var showUpdateDownloadError = false
     @State private var showRemoteAnnouncement = false
     @State private var showHomePlatformMenu = false
+    /// v3.3.4：主页 / 精选 / 歌单长按平台菜单共用的 NAS 曲库呈现开关
+    @ObservedObject private var nasLibraryPresenter = NASLibraryPresenter.shared
     @State private var sidebarRemotePlaylists: [Playlist] = []
     @State private var sidebarLocalPlaylist: LocalPlaylist?
     @State private var themeRevealSnapshot: UIImage?
@@ -416,6 +418,12 @@ struct RootView: View {
         }
         .sheet(isPresented: $showWhatsNew) {
             WhatsNewSheet()
+        }
+        // v3.3.4：三个页面长按平台菜单里的「NAS 曲库」入口统一在此呈现，
+        // 避免各页面重复挂 sheet，也避开 confirmationDialog 的时序冲突。
+        .sheet(isPresented: $nasLibraryPresenter.showLibrary) {
+            NASView()
+                .environmentObject(player)
         }
         .sheet(item: $sidebarLocalPlaylist) { playlist in
             LocalPlaylistDetailSheet(playlistID: playlist.id)
@@ -636,6 +644,13 @@ struct RootView: View {
             } label: {
                 Label(LocalizedStringKey(provider.rawValue), systemImage: provider == current ? "checkmark" : provider.icon)
             }
+        }
+        // v3.3.4：独立的局域网曲库入口（跳转打开 NASView，不切换主页平台）
+        Button {
+            BeansHaptics.select()
+            NASLibraryPresenter.shared.open()
+        } label: {
+            Label(NASLibraryMenu.title, systemImage: NASLibraryMenu.icon)
         }
     }
 

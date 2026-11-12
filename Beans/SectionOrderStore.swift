@@ -7,8 +7,9 @@ enum SectionOrderStore {
     static let homeKey = "beans.home.sectionOrder"
     static let profileKey = "beans.profile.sectionOrder"
 
-    /// 音乐库板块默认顺序（v3.3.1 新增「NAS 曲库」；load 会自动补全新板块，不影响用户已保存的排序）
-    static let libraryDefaults = ["我的歌单", "最近播放", "本地音乐库", "NAS 曲库"]
+    /// 音乐库板块默认顺序（v3.3.4 起「NAS 曲库」改为三页长按平台菜单入口，不再作为页面板块；
+    /// load 末尾的 filter 会自动剔除用户已保存顺序里的旧「NAS 曲库」项，无需迁移）
+    static let libraryDefaults = ["我的歌单", "最近播放", "本地音乐库"]
     /// 主页板块默认顺序
     static let homeDefaults = ["每日推荐", "排行榜", "新碟上架", "歌手"]
     /// 我的界面板块默认顺序
@@ -18,9 +19,8 @@ enum SectionOrderStore {
     static func load(_ key: String, defaults: [String]) -> [String] {
         let storedOrder = UserDefaults.standard.stringArray(forKey: key)
         var order = storedOrder ?? defaults
-        if key == libraryKey, order == ["本地音乐库", "我的歌单", "最近播放"] {
-            order = libraryDefaults
-        }
+        // 末尾的 `order.filter { defaults.contains($0) }` 会自动剔除已废弃的
+        // 「NAS 曲库」板块，老用户保存的顺序无需额外迁移。
         if key == profileKey {
             let removed = ["我的功能", "使用说明"]
             order.removeAll { removed.contains($0) }

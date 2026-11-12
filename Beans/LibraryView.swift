@@ -211,8 +211,6 @@ struct LibraryView: View {
                             }
                         case "最近播放":
                             historySection
-                        case "NAS 曲库":
-                            NASLibrarySection()
                         default:
                             EmptyView()
                         }
@@ -313,6 +311,13 @@ struct LibraryView: View {
                 } label: {
                     Label(LocalizedStringKey(candidate.rawValue), systemImage: candidate == source ? "checkmark" : candidate.icon)
                 }
+            }
+            // v3.3.4：独立的局域网曲库入口（跳转打开 NASView，不切换音乐库平台）
+            Button {
+                BeansHaptics.select()
+                NASLibraryPresenter.shared.open()
+            } label: {
+                Label(NASLibraryMenu.title, systemImage: NASLibraryMenu.icon)
             }
         }
         .beansNavigationDestination(for: LibraryRoute.self) { route in
@@ -418,7 +423,6 @@ struct LibraryView: View {
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.55)
                     .onEnded { _ in
-                        guard libraryProviders.count > 1 else { return }
                         BeansHaptics.select()
                         showLibraryPlatformMenu = true
                     }
