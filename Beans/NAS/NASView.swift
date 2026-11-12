@@ -1,4 +1,12 @@
 import SwiftUI
+import UIKit
+
+// MARK: - 浏览方式（v3.3.3）
+enum NASBrowseMode: String, CaseIterable, Identifiable {
+    case folders = "文件夹"
+    case songs = "全部歌曲"
+    var id: String { rawValue }
+}
 
 // MARK: - NAS 曲库主视图（作为 sheet / NavigationStack 页面呈现）
 struct NASView: View {
@@ -8,7 +16,11 @@ struct NASView: View {
 
     @State private var showSettings = false
     @State private var searchText = ""
-    @State private var diagnosticsExpanded = false
+    @State private var browseMode: NASBrowseMode = .folders
+    /// 全部歌曲一次最多渲染的行数。几千首一次性塞进 List 是 iOS 17 上
+    /// 「进入曲库页慢」的另一主因，这里改为分页增量渲染。
+    @State private var visibleCount = 80
+    private let pageSize = 100
 
     private var filtered: [NASItem] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -20,6 +32,8 @@ struct NASView: View {
         }
     }
 
+    private var visibleSongs: [NASItem] { Array(filtered.prefix(visibleCount)) }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -28,7 +42,7 @@ struct NASView: View {
                 } else if nas.items.isEmpty {
                     emptyLibrary
                 } else {
-                    libraryList
+                    mainContent
                 }
             }
             .navigationTitle("NAS 曲库")
@@ -57,11 +71,71 @@ struct NASView: View {
             }
             .sheet(isPresented: $showSettings) { NASSettingsView() }
             .task {
+                // v3.3.3：缓存解码已搬到后台，冷启动时先等它落地（最多 300ms），
+                // 避免误判为空库而重复发起一轮整库网络扫描。
+                var waited = 0
+                while nas.items.isEmpty && waited < 10 {
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                    waited += 1
+                }
                 if nas.connection.isValid && nas.items.isEmpty {
                     await nas.connect()
                 }
             }
+            .onChange(of: searchText) { _ in visibleCount = 80 }
         }
+    }
+
+    // MARK: - 主内容（分段）
+
+    private var mainContent: some View {
+        Group {
+            // 搜索时两个模式都平铺结果，避免在文件夹树里找不到匹配项。
+            if browseMode == .folders && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                NASFolderPage(items: nas.items, path: NASFolderBrowser(items: nas.items).root)
+            } else {
+                allSongsList
+            }
+        }
+        .safeAreaInset(edge: .top) {
+            Picker("浏览方式", selection: $browseMode) {
+                ForEach(NASBrowseMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
+    }
+
+    private var allSongsList: some View {
+        List {
+            NASStatusSection(nas: nas)
+
+            Section {
+                ForEach(visibleSongs) { item in
+                    NASRow(item: item) { play(item, in: filtered) }
+                }
+                if filtered.count > visibleCount {
+                    Button {
+                        visibleCount += pageSize
+                    } label: {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
+                                .font(.subheadline)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            } header: {
+                Text("共 \(filtered.count) 首")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable { await nas.refresh() }
     }
 
     // MARK: - 子视图
@@ -97,7 +171,6 @@ struct NASView: View {
                         .font(.system(size: 48)).foregroundStyle(.secondary)
                     Text("曲库为空").font(.title3.bold())
 
-                    // 四态可操作提示：不再笼统显示「曲库为空」
                     VStack(spacing: 6) {
                         Text(emptyHintTitle).font(.subheadline.bold())
                             .multilineTextAlignment(.center)
@@ -120,7 +193,9 @@ struct NASView: View {
                     }
                 }
 
-                diagnosticsSection
+                NASChannelBanner(nas: nas)
+                    .padding(.horizontal, 16)
+                NASDiagnosticsCard(nas: nas)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
             }
@@ -158,41 +233,255 @@ struct NASView: View {
         }
     }
 
-    private var libraryList: some View {
+    // MARK: - 播放
+
+    private func play(_ item: NASItem, in context: [NASItem]) {
+        let songs = context.map { $0.asSong() }
+        guard let idx = context.firstIndex(of: item) else { return }
+        player.play(songs: songs, startAt: idx)
+    }
+}
+
+// MARK: - 文件夹页（逐级导航）
+private struct NASFolderPage: View {
+    let items: [NASItem]
+    let path: String
+
+    @EnvironmentObject private var player: PlayerManager
+    @StateObject private var nas = NASService.shared
+
+    private var browser: NASFolderBrowser { NASFolderBrowser(items: items) }
+    private var entries: [NASFolderEntry] { browser.entries(at: path) }
+    private var isRoot: Bool { path == NASFolderBrowser(items: items).root }
+
+    var body: some View {
         List {
-            Section {
-                channelBanner
+            if isRoot {
+                NASStatusSection(nas: nas)
             }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
 
             Section {
-                ForEach(filtered) { item in
-                    NASRow(item: item) {
-                        play(item, in: filtered)
+                ForEach(entries) { entry in
+                    NASFolderEntryRow(entry: entry, items: items, path: path) { item, context in
+                        let songs = context.map { $0.asSong() }
+                        guard let idx = context.firstIndex(of: item) else { return }
+                        player.play(songs: songs, startAt: idx)
                     }
                 }
             } header: {
-                Text("共 \(filtered.count) 首")
-            }
-
-            Section {
-                diagnosticsSection
-            }
-
-            if let err = nas.lastError {
-                Section {
-                    Text(err).font(.footnote).foregroundStyle(.red)
-                }
+                Text(isRoot ? "共 \(items.count) 首" : "\(entries.count) 项")
             }
         }
         .listStyle(.insetGrouped)
+        .navigationTitle(isRoot ? "NAS 曲库" : (path as NSString).lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    let context = browser.songs(in: path)
+                    guard !context.isEmpty else { return }
+                    player.play(songs: context.map { $0.asSong() }, startAt: 0)
+                } label: {
+                    Label("播放本目录", systemImage: "play.fill")
+                        .font(.subheadline)
+                }
+            }
+        }
         .refreshable { await nas.refresh() }
     }
+}
 
-    /// 常驻可折叠「连接诊断」：服务类型 / 脱敏地址 / 通道 / 扫描范围 / 首数 / 耗时 / 来源 / 原始错误。
-    private var diagnosticsSection: some View {
-        DisclosureGroup(isExpanded: $diagnosticsExpanded) {
+/// 文件夹页的一行：子目录用 NavigationLink，歌曲用 NASRow。
+private struct NASFolderEntryRow: View {
+    let entry: NASFolderEntry
+    let items: [NASItem]
+    let path: String
+    let onPlay: (NASItem, [NASItem]) -> Void
+
+    var body: some View {
+        switch entry {
+        case .folder(let childPath, let name, let count):
+            // 用 AnyView 打断递归：NASFolderPage 内部又会 NavigationLink 到
+            // NASFolderPage，不加类型擦除会让泛型 Body 类型无限展开。
+            NavigationLink {
+                AnyView(NASFolderPage(items: items, path: childPath))
+            } label: {
+                NASFolderRow(name: name, count: count)
+            }
+        case .song(let item):
+            NASRow(item: item) {
+                onPlay(item, NASFolderBrowser(items: items).songs(in: path))
+            }
+        }
+    }
+}
+
+private struct NASFolderRow: View {
+    let name: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 22))
+                .frame(width: 44, height: 44)
+                .background(Color.beansAmber.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(Color.beansAmber)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.body).lineLimit(1)
+                Text("\(count) 首").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+        }
+        .contentShape(Rectangle())
+        .frame(minHeight: 52)
+    }
+}
+
+// MARK: - 曲目行（v3.3.3：封面 + 完整元数据）
+private struct NASRow: View {
+    let item: NASItem
+    let onTap: () -> Void
+
+    private var badge: String? {
+        switch item.kind {
+        case .audioStation: return "AS"
+        case .feiniu: return "FN"
+        case .subsonic: return "SS"
+        case .file: return nil
+        }
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                NASArtworkView(item: item, size: 46)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title).font(.body).lineLimit(1)
+                    Text(item.subtitleText)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if let format = item.formatText {
+                        Text(format).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 5) {
+                    if item.duration > 0 {
+                        Text(item.durationText).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if let badge {
+                        Text(badge).font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(.quaternary, in: Capsule())
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(minHeight: 56)
+    }
+}
+
+// MARK: - 带鉴权的封面（v3.3.3）
+/// NAS 封面端点普遍需要 _sid / Cookie / authx，通用图片链路不会携带自定义头，
+/// 因此这里用 NASService.coverRequest 拿到完整 URLRequest 后自行加载并做内存缓存。
+private enum NASArtworkCache {
+    static let images = NSCache<NSString, UIImage>()
+
+    static func load(_ item: NASItem) async -> UIImage? {
+        let key = item.key as NSString
+        if let cached = images.object(forKey: key) { return cached }
+        guard let request = await NASService.shared.coverRequest(for: item) else { return nil }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let image = UIImage(data: data) else { return nil }
+        images.setObject(image, forKey: key)
+        return image
+    }
+}
+
+private struct NASArtworkView: View {
+    let item: NASItem
+    let size: CGFloat
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.42))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(Color.secondary.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .task(id: item.key) {
+            guard image == nil, item.coverID != nil else { return }
+            image = await NASArtworkCache.load(item)
+        }
+    }
+}
+
+// MARK: - 状态 / 诊断（两个浏览模式共用）
+private struct NASStatusSection: View {
+    @ObservedObject var nas: NASService
+
+    var body: some View {
+        Section {
+            NASChannelBanner(nas: nas)
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+
+        Section {
+            NASDiagnosticsCard(nas: nas)
+        }
+
+        if let err = nas.lastError {
+            Section {
+                Text(err).font(.footnote).foregroundStyle(.red)
+            }
+        }
+    }
+}
+
+private struct NASChannelBanner: View {
+    @ObservedObject var nas: NASService
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: nas.activeChannel == .unavailable ? "exclamationmark.triangle" : "checkmark.circle")
+                .foregroundStyle(nas.activeChannel == .unavailable ? .red : .green)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("当前通道：\(nas.activeChannel.rawValue)")
+                    .font(.subheadline.bold())
+                Text(nas.channelNote)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+}
+
+/// 常驻可折叠「连接诊断」：服务类型 / 脱敏地址 / 通道 / 扫描范围 / 首数 / 耗时 / 来源 / 原始错误。
+private struct NASDiagnosticsCard: View {
+    @ObservedObject var nas: NASService
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
                 diagRow("服务类型", nas.diagnostics.providerTitle)
                 diagRow("连接地址", nas.diagnostics.hostDisplay)
@@ -202,6 +491,7 @@ struct NASView: View {
                 diagRow("扫描耗时", nas.diagnostics.durationText)
                 diagRow("扫描时间", nas.diagnostics.scannedAtText)
                 diagRow("数据来源", nas.diagnostics.source)
+                diagRow("浏览方式", "文件夹 / 全部歌曲分段")
                 if let err = nas.diagnostics.lastError {
                     diagRow("原始错误", err)
                 }
@@ -227,74 +517,6 @@ struct NASView: View {
             Spacer(minLength: 0)
         }
     }
-
-    private var channelBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: nas.activeChannel == .unavailable ? "exclamationmark.triangle" : "checkmark.circle")
-                .foregroundStyle(nas.activeChannel == .unavailable ? .red : .green)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("当前通道：\(nas.activeChannel.rawValue)")
-                    .font(.subheadline.bold())
-                Text(nas.channelNote)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 16).padding(.vertical, 6)
-    }
-
-    // MARK: - 播放
-
-    private func play(_ item: NASItem, in context: [NASItem]) {
-        let songs = context.map { $0.asSong() }
-        guard let idx = context.firstIndex(of: item) else { return }
-        player.play(songs: songs, startAt: idx)
-    }
-}
-
-// MARK: - 曲目行
-private struct NASRow: View {
-    let item: NASItem
-    let onTap: () -> Void
-
-    private var badge: String? {
-        switch item.kind {
-        case .audioStation: return "AS"
-        case .feiniu: return "FN"
-        case .subsonic: return "SS"
-        case .file: return nil
-        }
-    }
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
-                Image(systemName: "music.note")
-                    .font(.system(size: 18))
-                    .frame(width: 38, height: 38)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title).font(.body).lineLimit(1)
-                    Text("\(item.artist) · \(item.album)")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if let badge {
-                    Text(badge).font(.caption2.bold())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .frame(minHeight: 44)
-    }
 }
 
 // MARK: - NAS 连接设置（v3.1：三种服务类型）
@@ -318,7 +540,6 @@ struct NASSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                // 服务类型
                 Section {
                     Picker("服务类型", selection: $provider) {
                         ForEach(NASProvider.allCases) { p in
@@ -333,7 +554,6 @@ struct NASSettingsView: View {
                     Text("群晖 DSM 私有接口在部分版本会返回 402（权限被拒绝）。若登录正常却无法列库，请改用 WebDAV 通道或 OpenSubsonic 通用协议。")
                 }
 
-                // 通用连接信息
                 Section {
                     TextField(provider.hostPlaceholder, text: $host)
                         .keyboardType(.URL).textInputAutocapitalization(.never)
@@ -350,7 +570,6 @@ struct NASSettingsView: View {
                     Text(connectionHint)
                 }
 
-                // 群晖专属
                 if provider == .synology {
                     Section {
                         Picker("播放通道", selection: $channel) {
@@ -375,7 +594,6 @@ struct NASSettingsView: View {
                     }
                 }
 
-                // 飞牛原生专属
                 if provider == .feiniu {
                     Section {
                         TextField("音乐网关端口", text: $feiniuPort).keyboardType(.numberPad)
@@ -386,7 +604,6 @@ struct NASSettingsView: View {
                     }
                 }
 
-                // OpenSubsonic 专属
                 if provider == .subsonic {
                     Section {
                         TextField("接口路径", text: $subsonicBasePath)
@@ -484,7 +701,7 @@ struct NASSettingsView: View {
 // MARK: - NASItem → Song 映射
 extension NASItem {
     /// 复用 Beans 的 Song 模型，让 NAS 曲目走完整的播放页 / mini 条 / 队列 / CarPlay / 锁屏。
-    /// 不加 SongSource case：source 借用 .netease，靠 nasItem 字段在 loadCurrent 里拦截。
+    /// 不加 SongSource case：source 借用 .netease，靠 nasItem 字段在 loadCurrent 最前面拦截。
     func asSong() -> Song {
         Song(id: stableSongID,
              name: title,

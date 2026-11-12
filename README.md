@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.3.2（build 7）**。
+> 当前版本 **3.3.3（build 8）**。
 
 MTune 面向「音乐主要存在自家 NAS 里」的用户：装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
 v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（设备注册、反馈、公告与汽水音乐解析），
@@ -15,7 +15,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 
 | 能力 | 说明 |
 |---|---|
-| **多 NAS 服务** | 群晖 DSM、飞牛 NAS 原生音乐、OpenSubsonic / Subsonic 通用协议（含飞牛「音桥」、Navidrome、Airsonic 等），在「我的 → NAS 连接」里切换；「歌单 → NAS 曲库」浏览并播放歌曲（含连接诊断）；v3.3 依 primuse 真实协议修复群晖 402 与飞牛鉴权，详见「NAS 连接」章节与源码 `Beans/NAS/` |
+| **多 NAS 服务** | 群晖 DSM、飞牛 NAS 原生音乐、OpenSubsonic / Subsonic 通用协议（含飞牛「音桥」、Navidrome、Airsonic 等），在「我的 → NAS 连接」里切换；「歌单 → NAS 曲库」浏览并播放歌曲（含连接诊断）；v3.3 依 primuse 真实协议修复群晖 402 与飞牛鉴权；**v3.3.3 曲库支持「文件夹 / 全部歌曲」分段、按 NAS 目录逐级浏览、封面与完整元数据、分页增量渲染，播放层按 primuse 彻底重做**（详见「NAS 连接」章节与源码 `Beans/NAS/`） |
 | **群晖三通道** | Audio Station（曲库/封面/歌词更全）/ WebDAV + File Station（官方 API 最稳）/ 自动探测降级；DSM 私有接口报错时自动回退 |
 | **成熟通用协议** | OpenSubsonic 用标准 `u/t/s/v/c/f` 认证（MD5 token，可选明文），`ping / search3 / getArtists / getAlbum / stream / getCoverArt` 全覆盖 |
 | **第三方音源** | LX Music 自定义音源脚本（仅换链）+ 可配置在线搜索 Provider；支持自定义源管理与音质选择 |
@@ -36,7 +36,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.mtune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `MTune`（`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`） |
-| 当前版本 | **3.3.2（build 7）** |
+| 当前版本 | **3.3.3（build 8）** |
 
 ### 安装
 
@@ -56,12 +56,18 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 
 | 入口 | 用途 |
 |---|---|
-| **「歌单」→「NAS 曲库」** | **看歌和播歌**。显示连接状态 / 通道 / 曲目数，点进去是完整曲库页：列表、曲库内搜索、下拉刷新、点歌播放、可折叠「连接诊断」 |
+| **「歌单」→「NAS 曲库」** | **看歌和播歌**。显示连接状态 / 通道 / 曲目数，点进去是完整曲库页：顶部「文件夹 / 全部歌曲」分段切换、按 NAS 真实目录逐级浏览（可「播放本目录」）、封面 + 完整元数据（艺人 / 专辑 / 流派 / 年份 / 码率 / 格式 / 时长）、曲库内搜索、下拉刷新、点歌播放、分页增量渲染、可折叠「连接诊断」 |
 | **「我的」→「NAS 连接」** | 纯设置：填地址 / 账号 / 密码、切换服务类型与群晖通道、修改 WebDAV 音乐根目录 |
 
 > v3.3.1 修复了「能登录却找不到歌曲」：完整曲库页此前已实现但从未挂到任何入口，
 > 本版在「歌单」页正式接入。曲库为空时会按服务类型给出可操作提示，
 > 「连接诊断」显示脱敏地址、当前通道、扫描范围、读取首数与原始错误，便于定位问题。
+>
+> **v3.3.3 曲库升级**：新增「文件夹 / 全部歌曲」分段浏览，按 NAS 真实路径（缺省时退回
+> 「艺人 / 专辑」虚拟目录）逐级展开；`NASItem` 补全路径、专辑艺人、作曲、流派、年份、轨号、
+> 码率、编码、采样率、文件大小等元数据；封面通过带 `_sid` / Cookie / `authx` 的鉴权请求
+> 自取并缓存；「全部歌曲」首屏只渲染 80 行、点击「加载更多」增量加载，配合缓存后台解码，
+> 解决 iOS 17 设备「进入曲库页慢」的问题。
 
 当前内置三种服务类型，在「我的 → NAS 连接」里切换：**群晖 DSM**（三通道）、
 **飞牛 NAS 原生音乐**、**OpenSubsonic / Subsonic 通用协议**（覆盖 Navidrome、Airsonic、
@@ -89,7 +95,18 @@ v3.3 参考开源项目（primuse）的真实接口实现，修复了群晖与�
 NAS 曲目挂在 `Song.nasItem` 可选字段上，复用全部播放 UI（播放页、mini 条、队列、CarPlay、锁屏），
 在 `PlayerManager.loadCurrent` 最前面按 `nasItem.kind` 分发到对应客户端换取带鉴权直链，
 **不新增任何 `SongSource` case**（避免引爆全工程穷举 switch）。
-鉴权头 / token 通过 `AVURLAssetHTTPHeaderFieldsKey` 或 URL query 透传给 `AVURLAsset`。
+
+**v3.3.3 起按 primuse 彻底重做播放层**：不再用私有 key `AVURLAssetHTTPHeaderFieldsKey`
+把 `Cookie: sid=` 注入 `AVURLAsset`（该做法在 iOS 17 的重定向 / 非标端口下不稳，是群晖
+「无法播放」的直接原因）。改为新增 `NASStreamLoader`：自定义 scheme `mtunenas://` +
+`AVAssetResourceLoaderDelegate` + 独立 `URLSession`（`ephemeral`、`httpCookieStorage = nil`），
+自己注入鉴权头、`Range`、`Accept-Encoding: identity`，探测 `206 / Content-Range / Content-Type`
+并回填 `contentInformationRequest`，识别二进制端点回 `HTTP 200 + JSON` 错误体，会话码
+`105/106/107/119/150` 等失效时强制重登并重新解析直链。群晖 `stream.cgi` 的请求形状与 primuse
+一致；CUE 整轨虚拟音轨 `music_v_` 改走 `method=transcode&format=mp3` + `/0.mp3` 后缀
+封装。同时全面禁用 NAS 曲目的跨平台兜底——NAS 是本地 / 局域网资源，没有「换平台」语义，
+`AVPlayerItem` 失败时不再误弹「当前平台无法播放，正在查找其他平台同一歌曲」去在线平台搜同名歌，
+而是直接给出真实失败原因并提示检查「连接诊断」。
 
 ---
 

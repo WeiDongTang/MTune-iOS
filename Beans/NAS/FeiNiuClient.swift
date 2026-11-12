@@ -287,19 +287,32 @@ final class FeiNiuClient {
         let url = try apiURL("/track/stream", queryItems: items)
         let request = try makeRequest(url: url, method: "GET", queryItems: items,
                                       body: nil, includeCookie: true)
+        let rawExt = item.container ?? item.path.map { ($0 as NSString).pathExtension.lowercased() }
+        let ext: String? = (rawExt?.isEmpty ?? true) ? nil : rawExt?.lowercased()
         return NASPlayback(url: url, headers: request.allHTTPHeaderFields ?? [:],
-                           channel: .feiniu, sessionScoped: true)
+                           channel: .feiniu, sessionScoped: true,
+                           contentTypeHint: ext.map { NASAudioFormat.uti(fileExtension: $0, mime: nil) },
+                           fileExtension: ext)
     }
 
     func coverURL(for item: NASItem) -> URL? {
         guard let cover = item.coverID else { return nil }
         guard case .feiniu = item.kind else { return nil }
-        // 注：封面接口也需 Cookie / authx，App 侧通用图片加载链路不携带自定义头，
-        // 因此这里返回 URL 供尽力加载；封面失败不影响播放。
         return try? apiURL("/static/cover", queryItems: [
             URLQueryItem(name: "coverId", value: cover),
             URLQueryItem(name: "size", value: "640")
         ])
+    }
+
+    /// v3.3.3：封面请求带 Cookie + authx（与列库 / 播放同一套签名），
+    /// 交给 NASArtworkView 用 URLSession 自取，不再依赖通用图片链路注入自定义头。
+    func coverRequest(for item: NASItem) -> URLRequest? {
+        guard let cover = item.coverID, case .feiniu = item.kind else { return nil }
+        let items = [URLQueryItem(name: "coverId", value: cover),
+                     URLQueryItem(name: "size", value: "640")]
+        guard let url = try? apiURL("/static/cover", queryItems: items) else { return nil }
+        return try? makeRequest(url: url, method: "GET", queryItems: items,
+                                body: nil, includeCookie: true)
     }
 
     // MARK: - 解析工具（防御式多字段名）
@@ -318,6 +331,8 @@ final class FeiNiuClient {
         return []
     }
 
+    /// v3.3.3：能拿到的字段都解析出来（不同固件字段名差异大，一律多字段名兜底）；
+    /// 拿不到 NAS 真实路径时，NASItem.folderPath 会退回「艺人 / 专辑」虚拟目录。
     private static func parseTrack(_ track: [String: Any]) -> NASItem? {
         let guid = stringValue(track["guid"])
             ?? stringValue(track["id"])
@@ -329,9 +344,26 @@ final class FeiNiuClient {
         let album = firstString(track, ["album", "album_name", "albumName"]) ?? "未知专辑"
         let duration = firstDuration(track, ["duration", "length", "time"])
         let cover = firstString(track, ["coverId", "cover_id", "cover", "album_cover", "pic", "coverUrl"])
+        let path = firstString(track, ["path", "file_path", "filePath", "file", "url"])
+        let rawExt = firstString(track, ["container", "extension", "suffix", "ext", "format"])
+            ?? path.map { ($0 as NSString).pathExtension.lowercased() }
+        let container: String? = (rawExt?.isEmpty ?? true) ? nil : rawExt?.lowercased()
         return NASItem(key: "fn:\(id)", kind: .feiniu(guid: id),
                        title: title, artist: artist, album: album,
-                       duration: duration, coverID: cover)
+                       duration: duration, coverID: cover,
+                       path: path,
+                       albumArtist: firstString(track, ["albumArtist", "album_artist", "albumArtistName"]),
+                       composer: firstString(track, ["composer"]),
+                       genre: firstString(track, ["genre", "genreName"]),
+                       year: intValue(track["year"]) ?? intValue(track["releaseYear"]),
+                       trackNumber: intValue(track["track"]) ?? intValue(track["trackNumber"]) ?? intValue(track["track_no"]),
+                       discNumber: intValue(track["disc"]) ?? intValue(track["discNumber"]),
+                       bitrateKbps: intValue(track["bitrate"]) ?? intValue(track["bitRate"]) ?? intValue(track["bitrateKbps"]),
+                       codec: firstString(track, ["codec", "audioCodec"]),
+                       container: container,
+                       sampleRate: intValue(track["sampleRate"]) ?? intValue(track["sample_rate"]) ?? intValue(track["frequency"]),
+                       fileSize: int64Value(track["size"]) ?? int64Value(track["fileSize"]) ?? int64Value(track["file_size"]),
+                       rating: intValue(track["rating"]))
     }
 
     private static func firstString(_ dict: [String: Any], _ keys: [String]) -> String? {
@@ -362,6 +394,12 @@ final class FeiNiuClient {
     private static func intValue(_ value: Any?) -> Int? {
         if let n = value as? NSNumber { return n.intValue }
         if let s = value as? String { return Int(s) }
+        return nil
+    }
+
+    private static func int64Value(_ value: Any?) -> Int64? {
+        if let n = value as? NSNumber { return n.int64Value }
+        if let s = value as? String { return Int64(s) }
         return nil
     }
 }

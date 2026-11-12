@@ -183,10 +183,14 @@ final class OpenSubsonicClient {
             throw NASError.invalidResponse("非 OpenSubsonic 曲目")
         }
         let url = try viewURL("stream", extra: ["id": id])
-        // 认证参数已在 URL query 中，AVPlayer 直接 GET 即可
+        // 认证参数已在 URL query 中；v3.3.3 起由 NASStreamLoader 自行发请求。
+        let rawExt = item.container ?? item.path.map { ($0 as NSString).pathExtension.lowercased() }
+        let ext: String? = (rawExt?.isEmpty ?? true) ? nil : rawExt?.lowercased()
         return NASPlayback(url: url,
-                           headers: ["User-Agent": "MTune/3.1 (iOS)"],
-                           channel: .subsonic, sessionScoped: false)
+                           headers: ["User-Agent": "MTune/3.3 (iOS)"],
+                           channel: .subsonic, sessionScoped: false,
+                           contentTypeHint: ext.map { NASAudioFormat.uti(fileExtension: $0, mime: nil) },
+                           fileExtension: ext)
     }
 
     func coverURL(for item: NASItem) -> URL? {
@@ -195,8 +199,17 @@ final class OpenSubsonicClient {
         return try? viewURL("getCoverArt", extra: ["id": cover, "size": "600"])
     }
 
+    /// Subsonic 认证参数已经在 URL query 里，直接交给 NASArtworkView 取即可。
+    func coverRequest(for item: NASItem) -> URLRequest? {
+        guard let url = coverURL(for: item) else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
     // MARK: - 解析工具
 
+    /// v3.3.3：解析 Subsonic 标准元数据与相对路径，供文件夹视图 / 信息展示。
     private static func parseSong(_ song: [String: Any]) -> NASItem? {
         guard let id = stringValue(song["id"]) else { return nil }
         let title = stringValue(song["title"]) ?? "未知曲目"
@@ -204,9 +217,26 @@ final class OpenSubsonicClient {
         let album = stringValue(song["album"]) ?? "未知专辑"
         let duration = doubleValue(song["duration"]) ?? 0
         let cover = stringValue(song["coverArt"])
+        let path = stringValue(song["path"])
+        let suffix = stringValue(song["suffix"]) ?? stringValue(song["transcodedSuffix"])
+            ?? path.map { ($0 as NSString).pathExtension.lowercased() }
+        let container: String? = (suffix?.isEmpty ?? true) ? nil : suffix?.lowercased()
         return NASItem(key: "ss:\(id)", kind: .subsonic(id: id),
                        title: title, artist: artist, album: album,
-                       duration: duration, coverID: cover)
+                       duration: duration, coverID: cover,
+                       path: path,
+                       albumArtist: stringValue(song["albumArtist"]),
+                       composer: stringValue(song["composer"]),
+                       genre: stringValue(song["genre"]),
+                       year: intValue(song["year"]),
+                       trackNumber: intValue(song["track"]),
+                       discNumber: intValue(song["discNumber"]),
+                       bitrateKbps: intValue(song["bitRate"]),
+                       codec: nil,
+                       container: container,
+                       sampleRate: intValue(song["samplingRate"]),
+                       fileSize: int64Value(song["size"]),
+                       rating: intValue(song["userRating"]))
     }
 
     private static func stringValue(_ value: Any?) -> String? {
@@ -224,6 +254,12 @@ final class OpenSubsonicClient {
     private static func doubleValue(_ value: Any?) -> Double? {
         if let n = value as? NSNumber { return n.doubleValue }
         if let s = value as? String { return Double(s) }
+        return nil
+    }
+
+    private static func int64Value(_ value: Any?) -> Int64? {
+        if let n = value as? NSNumber { return n.int64Value }
+        if let s = value as? String { return Int64(s) }
         return nil
     }
 }

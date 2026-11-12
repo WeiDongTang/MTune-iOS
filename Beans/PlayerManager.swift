@@ -798,6 +798,9 @@ final class PlayerManager: NSObject, ObservableObject {
     private func loadCurrent(resumeAt: Double? = nil, forceKugouStandard: Bool = false) {
         guard ensurePlaybackAllowed() else { return }
         guard let song = currentSong else { return }
+        // v3.3.3：切歌时释放上一首 NAS 的资源加载器并取消在途请求。
+        nasStreamLoader?.invalidate()
+        nasStreamLoader = nil
         audioRecoveryWorkItem?.cancel()
         audioRecoveryWorkItem = nil
         stopAudioSessionWatchdog()
@@ -981,17 +984,32 @@ final class PlayerManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - 群晖 NAS 播放（MTune 扩展）
-    /// 会话型直链（_sid）每次切歌都重新换，避免过期 403；失败时明确给出中文原因，
-    /// 不进入跨平台回退，因为 NAS 曲目没有「换平台」的语义。
+    // MARK: - NAS 播放（v3.3.3 按 primuse 重做）
+    /// AVURLAsset 不 retain resourceLoader delegate，必须由本类强引用到切歌。
+    private var nasStreamLoader: NASStreamLoader?
+
+    /// 不再把 NAS 直链直接丢给 AVPlayer + 私有 header key，而是交给
+    /// NASStreamLoader 用自定义 scheme 自行请求（鉴权头 / Range / 会话重登全在里面）。
+    /// 会话型直链每次切歌都重新解析，失败时给出明确中文原因，绝不进入跨平台回退。
     private func loadNASPlayback(song: Song, item: NASItem,
                                 generation: Int, resumeAt: Double) async {
         do {
             let playback = try await NASService.shared.playback(for: item)
+            // 二进制端点返回 105/106/107/119/150 / 飞牛 token 失效时，
+            // 先强制重登再换一条全新的直链（primuse renewsSession 同款）。
+            let refresh: @MainActor () async throws -> NASPlayback = {
+                NASService.shared.invalidateSessions()
+                return try await NASService.shared.playback(for: item)
+            }
+            let loader = NASStreamLoader(playback: playback, refresh: refresh)
             await MainActor.run {
-                guard generation == self.loadGeneration else { return }
-                self.setupPlayer(url: playback.url, resumeAt: resumeAt,
-                                 extraHeaders: playback.headers)
+                guard generation == self.loadGeneration else {
+                    loader.invalidate()
+                    return
+                }
+                self.nasStreamLoader?.invalidate()
+                self.nasStreamLoader = loader
+                self.setupPlayer(url: playback.url, resumeAt: resumeAt, nasLoader: loader)
             }
         } catch {
             await MainActor.run {
@@ -1001,7 +1019,7 @@ final class PlayerManager: NSObject, ObservableObject {
                 self.loadFailed = true
                 self.finalizedFailureSongKey = song.identityKey
                 let msg = beansLocalized(
-                    "群晖播放失败：\(error.localizedDescription)",
+                    "NAS 播放失败：\(error.localizedDescription)。请在 NAS 曲库的「连接诊断」确认通道，或重新扫描后再试。",
                     "NAS playback failed: \(error.localizedDescription)"
                 )
                 self.finishUnrecoverablePlaybackFailure(
@@ -1363,7 +1381,8 @@ final class PlayerManager: NSObject, ObservableObject {
         thirdPartyQuality: ThirdPartyAudioQuality? = nil,
         qqOfficialBR: String? = nil,
         attemptedQQOfficialBRs: [String] = [],
-        extraHeaders: [String: String] = [:]
+        extraHeaders: [String: String] = [:],
+        nasLoader: NASStreamLoader? = nil
     ) {
         guard ensurePlaybackAllowed(), let loadedSong = currentSong else { return }
         if isThirdParty {
@@ -1391,9 +1410,15 @@ final class PlayerManager: NSObject, ObservableObject {
         // playing，随后以 AVFoundation -11849 失败。
         let item: AVPlayerItem
         var playbackHeaders: [String: String] = [:]
-        if !extraHeaders.isEmpty {
-            // 群晖 NAS：WebDAV Basic Auth / Audio Station Cookie，透传给 AVURLAsset，
-            // 否则 302 到登录页或返回 403，表现为「点开没反应」。
+        if let nasLoader {
+            // v3.3.3：NAS 曲目统一走自定义资源加载器。AVFoundation 直接请求
+            // 自定义 scheme，由 NASStreamLoader 用 URLSession 带鉴权头取流；
+            // 不再依赖 AVURLAssetHTTPHeaderFieldsKey 这个在 iOS 17 上不稳定的私有 key。
+            let asset = AVURLAsset(url: nasLoader.proxyURL)
+            asset.resourceLoader.setDelegate(nasLoader, queue: nasLoader.loaderQueue)
+            item = AVPlayerItem(asset: asset)
+        } else if !extraHeaders.isEmpty {
+            // 其它需要自定义头的在线音源（QQ CDN 等）仍沿用原有注入方式。
             let asset = AVURLAsset(url: url, options: [
                 "AVURLAssetHTTPHeaderFieldsKey": extraHeaders
             ])
@@ -1448,6 +1473,20 @@ final class PlayerManager: NSObject, ObservableObject {
                       self.currentSong?.identityKey == loadedSong.identityKey else { return }
                 if item.status == .readyToPlay { return }
                 guard item.status == .failed else { return }
+                // v3.3.3：NAS 曲目没有「换平台」语义。此前直链加载失败会顺着
+                // 网易云的重试链落到跨平台兜底，弹出「正在查找其它平台的同一歌曲」
+                // 并把队列里的 NAS 歌替换成在线同名歌 —— 这里直接给出真实原因。
+                if loadedSong.nasItem != nil {
+                    let detail = self.nasStreamLoader?.lastError()
+                        ?? (item.error as NSError?)?.localizedDescription
+                        ?? "AVPlayerItem 加载失败"
+                    self.finalizedFailureSongKey = loadedSong.identityKey
+                    self.finishUnrecoverablePlaybackFailure(
+                        song: loadedSong,
+                        reason: detail,
+                        message: "NAS 播放失败：\(detail)。请展开 NAS 曲库的「连接诊断」确认通道，或重新扫描后再试。")
+                    return
+                }
                 if self.retryBilibiliIfNeeded(failedURL: url) { return }
                 if isThirdParty && self.retryThirdPartyIfNeeded(excludingHost: url.host) { return }
                 if !isThirdParty && self.retryQQOfficialIfNeeded() { return }
@@ -1725,6 +1764,9 @@ final class PlayerManager: NSObject, ObservableObject {
     /// 这样会优先遵循用户的官方/第三方播放来源设置；只接受标题、歌手和时长均匹配的结果，避免播放到翻唱或不同版本。
     @discardableResult
     private func attemptCrossPlatformFallbackIfNeeded(for song: Song, reason: String) -> Bool {
+        // NAS 曲目借用 .netease 作为 SongSource，但它是本地/局域网资源，
+        // 去在线平台搜同名歌只会误导用户。所有失败链（加载失败 / 长时间未响应 / 播放中断）都在这里兜住。
+        guard song.nasItem == nil else { return false }
         // General Bilibili videos are not music catalog recordings; searching
         // other platforms by a video's title/UP name can play unrelated content.
         guard song.source != .bilibili else { return false }

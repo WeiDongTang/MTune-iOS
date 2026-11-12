@@ -76,7 +76,9 @@ final class NASService: ObservableObject {
         synologyClient = NASClient(config: c, credential: credential)
         feiniuClient = FeiNiuClient(config: c, credential: credential)
         subsonicClient = OpenSubsonicClient(config: c, credential: credential)
-        restoreCache()
+        // v3.3.3：整份曲库 JSON 的读取 + 解码搬到后台线程。此前在 init() 主线程
+        // 同步解码几千首歌，是 iOS 17 上点开「NAS 曲库」白屏 / 卡顿的主因。
+        restoreCacheInBackground()
     }
 
     // MARK: - 配置
@@ -174,11 +176,17 @@ final class NASService: ObservableObject {
                                   error: lastError, source: "扫描失败")
             // 会话类错误：清 sid / token，下次自动重新登录
             if case NASError.sessionExpired = error {
-                synologyClient.invalidateSession()
-                feiniuClient.update(config: connection)
-                subsonicClient.update(config: connection)
+                invalidateSessions()
             }
         }
+    }
+
+    /// v3.3.3：自定义资源加载器在二进制端点返回会话错误体时，先强制重登再重新解析地址。
+    /// 覆盖 primuse 的 105/106/107/119/150 与飞牛 token 过期等场景。
+    func invalidateSessions() {
+        synologyClient.invalidateSession()
+        feiniuClient.update(config: connection)
+        subsonicClient.update(config: connection)
     }
 
     // MARK: - 列库诊断（v3.3.1）
@@ -256,6 +264,17 @@ final class NASService: ObservableObject {
         }
     }
 
+    /// v3.3.3：封面请求带各服务的鉴权头（群晖 _sid/Cookie、飞牛 Cookie + authx），
+    /// 交给 NASArtworkView 用 URLSession 自取。通用图片链路不会携带自定义头，
+    /// 所以这里必须返回完整 URLRequest 而不是裸 URL。
+    func coverRequest(for item: NASItem) -> URLRequest? {
+        switch item.kind {
+        case .audioStation, .file: return synologyClient.coverRequest(for: item)
+        case .feiniu: return feiniuClient.coverRequest(for: item)
+        case .subsonic: return subsonicClient.coverRequest(for: item)
+        }
+    }
+
     /// Song.nasItem.key → NASItem（持久化还原后仍能找到）
     func item(forKey key: String) -> NASItem? { items.first { $0.key == key } }
 
@@ -266,9 +285,23 @@ final class NASService: ObservableObject {
         try? data.write(to: cacheURL, options: .atomic)
     }
 
-    private func restoreCache() {
-        guard let data = try? Data(contentsOf: cacheURL),
-              let cached = try? JSONDecoder().decode([NASItem].self, from: data) else { return }
+    /// v3.3.3：读取与解码都在后台完成，主线程只在拿到结果后被切回一次做赋值。
+    /// 大曲库（数千首）在 iOS 17 上同步解码会明显拖慢「进入曲库页」的首帧。
+    private func restoreCacheInBackground() {
+        let cache = cacheURL
+        let apply: @MainActor ([NASItem]) -> Void = { [weak self] cached in
+            self?.applyRestoredCache(cached)
+        }
+        Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: cache),
+                  let cached = try? JSONDecoder().decode([NASItem].self, from: data) else { return }
+            await apply(cached)
+        }
+    }
+
+    private func applyRestoredCache(_ cached: [NASItem]) {
+        // 实时扫描若在后台解码完成前已返回结果，不用旧缓存覆盖新数据。
+        guard items.isEmpty else { return }
         items = cached
         diagnostics.providerTitle = connection.provider.shortTitle
         diagnostics.hostDisplay = NASDiagnostics.redactedHost(connection.host)

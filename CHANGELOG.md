@@ -1,5 +1,63 @@
 # MTune 更新日志
 
+## 3.3.3 (build 8)（2026-11-12）
+
+> 本轮针对「NAS 真机反馈」：群晖放不出来、曲库太简陋、iOS 17 进入曲库页慢。只改 App 端，Server 端无需重新部署；App 需重新构建未签名 IPA。
+
+### 问题一：群晖能列库但放不出来，还提示「正在查找其它平台的同一歌曲」
+
+**结论：播放接口的请求形状没写错，问题在「直链怎么交给播放器」和「失败之后怎么处理」，另有一个 App 兜底 bug 放大了现象。**
+
+1. **直接原因是兜底 bug**：NAS 曲目借用 `source = .netease` 复用播放 UI。当 `AVPlayerItem` 加载失败 / 长时间未响应 / 播放中断时，
+   `finishUnrecoverablePlaybackFailure` → `attemptCrossPlatformFallbackIfNeeded` 只排除了 B 站，没排除 `nasItem != nil`，
+   于是把 NAS 歌曲当网易云歌曲去 QQ / 酷狗 / 汽水搜同名歌，弹出那句提示，甚至替换掉队列里的曲目。
+   本版在 `attemptCrossPlatformFallbackIfNeeded` 开头加 `guard song.nasItem == nil`，
+   并在 `AVPlayerItem.status == .failed` 回调里给 NAS 曲目短路，直接输出真实原因（见 NASStreamLoader 的诊断）。
+   原来 `loadNASPlayback` 里的 `finalizedFailureSongKey` 只覆盖「解析地址抛错」，覆盖不到播放器阶段的失败，这是漏网原因。
+
+2. **对照 primuse 一手源码后的接口/实现差异**：
+
+   | 项 | 3.3.2 现状 | primuse 做法 | 本版处理 |
+   |---|---|---|---|
+   | `stream.cgi` 请求形状 | `method=stream&id=…&_sid=…` | **完全一致** | 保持不变，参数没错 |
+   | 鉴权注入 | 私有 key `AVURLAssetHTTPHeaderFieldsKey` 注入 `Cookie: sid=` | 明确「只靠 `_sid`，播放器链接不带 Cookie」，`httpCookieStorage = nil` | 新增 `NASStreamLoader`（自定义 scheme + `AVAssetResourceLoaderDelegate`），自己用 `URLSession` 注入鉴权头，不再依赖私有 key |
+   | CUE 整轨虚拟音轨 | 一律 `method=stream` | `music_v_` 必须 `method=transcode&format=mp3` + 路径后缀 `/0.mp3` | 按 id 前缀自动切转码，URL 路径后缀不被编码 |
+   | 二进制端点错误体 | 从不检查 HTTP 状态 / `200 + JSON` | `failureEnvelope(in:response:)` 识别后按 DSM 码重登 | 每次响应校验状态与 JSON 错误体，给出中文原因 |
+   | 会话重登码 | 105 / 106 / 119 | 105 / 106 / **107** / 119 / **150** | 补齐 107 / 150（换 Wi-Fi / 蜂窝后常见）并自动重解析直链 |
+   | Range / 格式识别 | 交给 AVURLAsset 猜 Content-Type，URL 无扩展名 | 自实现 `fetchRange`，已知 `container` / `codec` | 探测 `206` + `Content-Range` / MIME，填 `contentType` / `contentLength` / `isByteRangeAccessSupported`；缺 `Content-Range` 时用 HEAD 兜底 |
+
+   新增文件 `Beans/NAS/NASStreamLoader.swift`，群晖 Audio Station、WebDAV、飞牛、OpenSubsonic 四条通道统一走它。
+   `PlayerManager.setupPlayer` 新增 `nasLoader` 参数；`NASService.invalidateSessions()` 供会话失效时强制重登后重新解析地址。
+
+### 问题二：曲库太简陋，没有文件夹，也没有封面
+
+- **`NASItem` 扩展**：新增 `path`（NAS 真实路径）、`albumArtist` / `composer` / `genre` / `year` / `track` / `disc` /
+  `bitrateKbps` / `codec` / `container` / `sampleRate` / `fileSize` / `rating`。
+  全部可选 + 自定义 `decodeIfPresent` 解码，旧版曲库缓存可安全读取；`stableSongID` 保持不变，已有播放队列 / 收藏不失效。
+- **三种服务都补全解析**：群晖按 primuse `SynologyAudioStationSong` 口径解析 `song_tag` / `song_audio` / `song_rating`；
+  WebDAV 通道直接填真实文件 `path`；飞牛与 OpenSubsonic 尽力解析各自字段（拿不到路径时按「艺人 / 专辑」生成虚拟目录）。
+- **文件夹视图**：新增 `NASFolderBrowser`（按路径前缀即时聚合，不递归建树对象）。曲库页顶部「文件夹 / 全部歌曲」分段，
+  文件夹页按 NAS 目录逐级 `NavigationLink`，支持「播放本目录」；搜索时自动平铺匹配结果。
+- **封面**：三个客户端的 `coverURL` 此前已实现但 UI 从未调用，且都需要鉴权头。
+  新增 `NASService.coverRequest(for:)` 返回带 `_sid` / Cookie / authx 的完整 `URLRequest`，
+  由 `NASArtworkView` 用 `URLSession` 自取并做内存缓存（`NSCache`），失败显示占位图，不影响播放。
+- **曲目行**：封面 + 标题 + 「艺人 · 专辑 · 流派 · 年份」+ 「容器 · 码率 · 采样率」+ 时长 + 来源角标。
+
+### 问题三：iOS 17.3.1 iPhone 进入曲库页不如 iOS 16.2.1 iPad 流畅
+
+- `NASService.restoreCache()` 原在 `init()` 主线程同步读 + 解码整份曲库 JSON，改为 `Task.detached` 后台读解码，
+  只在拿到结果后回主线程赋值一次；实时扫描若在解码完成前已返回，不用旧缓存覆盖新数据。
+- 「全部歌曲」从一次性渲染几千行改为**分页增量渲染**（首屏 80 行，手动加载更多），搜索时重置页数。
+- 曲库页 `.task` 冷启动最多等 300ms 让后台缓存落地，避免误判空库而重复发起整轮网络扫描。
+- 每行背景由材质改为轻量纯色，去掉文件夹行对全库的重复扫描。
+
+### 兼容与边界
+
+- 最低系统仍为 **iOS 16.0**；`AnyView` 用于打断文件夹页的递归 View 类型。
+- 本环境无 Xcode，无法真机编译验证；改动经过全量 Swift 括号检查（139 个文件 0 异常）与静态符号核对，
+  最终以 GitHub Actions 构建结果为准。真机仍需自签重装后验证群晖播放、封面与 iOS 17 流畅度。
+- 曲库列表 / 文件夹页已接封面；播放页与锁屏封面仍走占位图（该链路需要注入鉴权头，本版未改动通用图片链路）。
+
 ## 3.3.2 (build 7)（2026-11-12）
 
 > 本轮针对「后端已部署后的真机反馈」：后台重做 + 公告链路修复。App 端需重新构建 IPA；Server 端重新部署即可，两者共用 `mtune.naeeo.com`。

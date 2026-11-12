@@ -3,7 +3,7 @@
 - 修复 Bug → `MARKETING_VERSION` +0.0.1（例：3.0.0 → 3.0.1）。
 - 新增功能 → +0.1 并清空补丁位（例：3.0.1 上新增功能 → 3.1）。
 - 每次构建同步递增 `CURRENT_PROJECT_VERSION`（内部构建号 build number）。
-- 当前版本：**3.3.2（build 7）**。
+- 当前版本：**3.3.3（build 8）**。
 - 版本号在 `project.yml` 的 `targets.MTune.settings.base` 中手动维护；CI 不自动改版本号，只按约定读取。
 
 ## 构建与产物

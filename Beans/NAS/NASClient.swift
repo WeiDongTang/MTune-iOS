@@ -211,6 +211,8 @@ final class NASClient {
     // MARK: - 列库
 
     /// Audio Station 全曲库（分页）。解析出的 NASItem 带 songID，播放走 stream.cgi。
+    /// v3.3.3：按 primuse `SynologyAudioStationSong` 的口径解析全部元数据与真实 NAS 路径，
+    /// 供文件夹视图、封面与信息展示使用；字段取值一律宽松（DSM 会把数字写成字符串）。
     func listAudioStationSongs(limit: Int = 500, maxPages: Int = 40) async throws -> [NASItem] {
         try await ensureSession()
         var result: [NASItem] = []
@@ -227,27 +229,43 @@ final class NASClient {
             guard let body = json["data"] as? [String: Any],
                   let songs = body["songs"] as? [[String: Any]] else { break }
             for item in songs {
-                guard let id = item["id"] as? String else { continue }
-                let path = item["path"] as? String ?? ""
+                guard let id = Self.string(item["id"]) else { continue }
+                let path = Self.string(item["path"])
                 let additional = item["additional"] as? [String: Any] ?? [:]
                 let tag = additional["song_tag"] as? [String: Any] ?? [:]
                 let audio = additional["song_audio"] as? [String: Any] ?? [:]
-                func str(_ key: String, _ fallback: String) -> String {
-                    let v = tag[key] as? String ?? item[key] as? String
-                    return (v?.isEmpty ?? true) ? fallback : v!
+                let ratingBox = additional["song_rating"] as? [String: Any] ?? [:]
+                func tagString(_ key: String, _ fallback: String) -> String {
+                    let value = Self.string(tag[key]) ?? Self.string(item[key])
+                    return (value?.isEmpty ?? true) ? fallback : value!
                 }
-                let title = str("title", (path as NSString).lastPathComponent)
-                let artist = str("artist", "未知艺术家")
-                let album = str("album", "未知专辑")
-                let duration: TimeInterval
-                if let d = audio["duration"] as? Double { duration = d }
-                else if let i = audio["duration"] as? Int { duration = TimeInterval(i) }
-                else { duration = 0 }
-                result.append(NASItem(key: "as:\(id)", kind: .audioStation(songID: id),
-                                      title: title, artist: artist, album: album,
-                                      duration: duration, coverID: id))
+                let filename = path.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
+                let title = tagString("title", (filename?.isEmpty ?? true) ? "未知曲目" : filename!)
+                let artist = tagString("artist", "未知艺术家")
+                let album = tagString("album", "未知专辑")
+                let duration = Self.double(audio["duration"]) ?? Self.double(item["duration"]) ?? 0
+                let bitrateBps = Self.int(audio["bitrate"])
+                let bitrateKbps = bitrateBps.map { max(1, Int((Double($0) / 1000.0).rounded())) }
+                let fileExtension = path.map { ($0 as NSString).pathExtension.lowercased() }
+                result.append(NASItem(
+                    key: "as:\(id)", kind: .audioStation(songID: id),
+                    title: title, artist: artist, album: album,
+                    duration: duration, coverID: id,
+                    path: path,
+                    albumArtist: Self.string(tag["album_artist"]),
+                    composer: Self.string(tag["composer"]),
+                    genre: Self.normalizedGenre(Self.string(tag["genre"])),
+                    year: Self.int(tag["year"]),
+                    trackNumber: Self.int(tag["track"]),
+                    discNumber: Self.int(tag["disc"]),
+                    bitrateKbps: bitrateKbps,
+                    codec: Self.string(audio["codec"]),
+                    container: Self.string(audio["container"]) ?? (fileExtension?.isEmpty == false ? fileExtension : nil),
+                    sampleRate: Self.int(audio["frequency"]) ?? Self.int(audio["sample_rate"]),
+                    fileSize: Self.int64(audio["filesize"]) ?? Self.int64(item["filesize"]),
+                    rating: Self.int(ratingBox["rating"]) ?? Self.int(additional["song_rating"])))
             }
-            let total = body["total"] as? Int ?? result.count
+            let total = Self.int(body["total"]) ?? result.count
             if songs.count < limit { break }
             offset += limit
             if offset >= total { break }
@@ -288,7 +306,10 @@ final class NASClient {
                                       album: (p as NSString).deletingLastPathComponent
                                              == config.musicRoot ? "群晖音乐" :
                                              ((p as NSString).deletingLastPathComponent as NSString).lastPathComponent,
-                                      duration: 0, coverID: nil))
+                                      duration: 0, coverID: nil,
+                                      // WebDAV 通道本来就有真实目录，直接用于文件夹视图。
+                                      path: p,
+                                      container: (name as NSString).pathExtension.lowercased()))
             }
         }
         for dir in subdirs {
@@ -314,27 +335,41 @@ final class NASClient {
     // MARK: - 播放地址
 
     /// 为单个曲目换可播放地址 + 鉴权头。会话型 URL（_sid）会被标记，失败时解析器会强制重解析。
+    /// v3.3.3：只靠 URL 里的 `_sid` 认证（primuse 同款），不再注入 Cookie；
+    /// CUE 整轨切出的虚拟音轨改走 `method=transcode` + `/0.mp3` 后缀。
     func playback(for item: NASItem) async throws -> NASPlayback {
         try await ensureSession()
         switch item.kind {
         case .audioStation(let songID):
-            let url = try audioStationCGI(cgi: "stream.cgi", api: "SYNO.AudioStation.Stream",
-                                          method: "stream", version: 2, extra: ["id": songID])
-            var headers: [String: String] = ["User-Agent": "MTune/3.1 (iOS)"]
-            if let sid = sid { headers["Cookie"] = "sid=\(sid)" }
-            return NASPlayback(url: url, headers: headers,
-                               channel: .audioStation, sessionScoped: true)
+            // primuse SynologyAudioStationAPI.streamCall：`music_v_` 没有独立文件，
+            // `method=stream` 播不了，必须由服务端现转成 mp3。
+            let isVirtualTrack = songID.hasPrefix("music_v_")
+            let url = try audioStationCGI(
+                cgi: "stream.cgi", api: "SYNO.AudioStation.Stream",
+                method: isVirtualTrack ? "transcode" : "stream", version: 2,
+                extra: isVirtualTrack ? ["id": songID, "format": "mp3"] : ["id": songID],
+                pathSuffix: isVirtualTrack ? "/0.mp3" : "")
+            let headers = ["User-Agent": "MTune/3.3 (iOS)"]
+            let fileExtension = isVirtualTrack ? "mp3" : Self.fileExtension(for: item)
+            return NASPlayback(
+                url: url, headers: headers, channel: .audioStation, sessionScoped: true,
+                contentTypeHint: fileExtension.map { NASAudioFormat.uti(fileExtension: $0, mime: nil) },
+                fileExtension: fileExtension)
 
         case .file(let path):
-            // WebDAV 原生 Range，Basic Auth 透传；不依赖 _sid 的短时超时
+            // WebDAV 原生 Range，Basic Auth 由 NASStreamLoader 每次请求注入。
             guard let url = webDAVURL(for: path) else { throw NASError.invalidURL }
-            var headers: [String: String] = ["User-Agent": "MTune/3.1 (iOS)"]
-            if let account = Optional(config.account), let password = credential(),
-               let auth = "\(account):\(password)".data(using: .utf8) {
+            var headers: [String: String] = ["User-Agent": "MTune/3.3 (iOS)"]
+            if let password = credential(),
+               let auth = "\(config.account):\(password)".data(using: .utf8) {
                 headers["Authorization"] = "Basic \(auth.base64EncodedString())"
             }
-            return NASPlayback(url: url, headers: headers,
-                               channel: .webdav, sessionScoped: false)
+            let fileExtension = (path as NSString).pathExtension.lowercased()
+            let ext: String? = fileExtension.isEmpty ? nil : fileExtension
+            return NASPlayback(
+                url: url, headers: headers, channel: .webdav, sessionScoped: false,
+                contentTypeHint: ext.map { NASAudioFormat.uti(fileExtension: $0, mime: nil) },
+                fileExtension: ext)
 
         case .feiniu, .subsonic:
             // 这两类由 NASService 分发到对应客户端，群晖客户端不应收到
@@ -342,12 +377,23 @@ final class NASClient {
         }
     }
 
-    /// Audio Station 封面（可选，失败返回 nil 不影响播放）
+    /// Audio Station 封面（可选，失败返回 nil 不影响播放）。
+    /// 依 primuse coverCall 补 `library=all`，且不加 `output_default`（避免拿到占位图）。
     func coverURL(for item: NASItem) -> URL? {
         guard item.coverID != nil else { return nil }
         guard case .audioStation(let songID) = item.kind else { return nil }
         return try? audioStationCGI(cgi: "cover.cgi", api: "SYNO.AudioStation.Cover",
-                                    method: "getsongcover", version: 3, extra: ["id": songID])
+                                    method: "getsongcover", version: 3,
+                                    extra: ["id": songID, "library": "all"])
+    }
+
+    /// 封面请求带 `_sid`（已在 URL query）与 Cookie，供 NASArtworkView 自取。
+    func coverRequest(for item: NASItem) -> URLRequest? {
+        guard let url = coverURL(for: item) else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
+        if let sid { request.setValue("sid=\(sid)", forHTTPHeaderField: "Cookie") }
+        return request
     }
 
     // MARK: - URL 构造
@@ -379,15 +425,22 @@ final class NASClient {
     }
 
     private func audioStationCGI(cgi: String, api: String, method: String,
-                                 version: Int, extra: [String: String]) throws -> URL {
+                                 version: Int, extra: [String: String],
+                                 pathSuffix: String = "") throws -> URL {
         let base = try baseURL()
         // 路径以 SYNO.API.Info 下发为准（只读 webapi 下相对 .cgi），fallback 到套件默认路径；
         // 版本与服务端 min/max 协商，避免 DSM 升级后固定版本号被拒绝。
         let fallback = "AudioStation/\(cgi)"
         let path = apiInfo?.safePath(for: api, fallback: fallback) ?? fallback
         let negotiated = apiInfo?.version(for: api, preferred: version) ?? version
-        var comps = URLComponents(url: base.appendingPathComponent("webapi/\(path)"),
-                                  resolvingAgainstBaseURL: false)
+        // 用字符串拼接而非 appendingPathComponent：转码流的 `/0.mp3` 必须原样
+        // 接在 cgi 路径末尾（primuse endpointComponents + pathSuffix 同款），
+        // 被当作文件名编码会让 DSM 认不出转码请求。
+        let root = base.absoluteString.hasSuffix("/")
+            ? base.absoluteString : base.absoluteString + "/"
+        guard var comps = URLComponents(string: root + "webapi/" + path + pathSuffix) else {
+            throw NASError.invalidURL
+        }
         var items = [
             URLQueryItem(name: "api", value: api),
             URLQueryItem(name: "version", value: "\(negotiated)"),
@@ -395,8 +448,8 @@ final class NASClient {
         ]
         if let sid = sid { items.append(URLQueryItem(name: "_sid", value: sid)) }
         for (k, v) in extra { items.append(URLQueryItem(name: k, value: v)) }
-        comps?.queryItems = items
-        guard let url = comps?.url else { throw NASError.invalidURL }
+        comps.queryItems = items
+        guard let url = comps.url else { throw NASError.invalidURL }
         return url
     }
 
@@ -419,7 +472,8 @@ final class NASClient {
         }
         if let success = json["success"] as? Bool, !success {
             let code = (json["error"] as? [String: Any])?["code"] as? Int ?? -1
-            if code == 105 || code == 106 || code == 119 { throw NASError.sessionExpired }
+            // primuse: 105/106/107/119/150 都属于会话失效（150 = 换网络后登录 IP 与请求 IP 不符）。
+            if [105, 106, 107, 119, 150].contains(code) { throw NASError.sessionExpired }
             let hint = NASError.dsmHint(code)
             if api == "SYNO.API.Auth" {
                 throw NASError.loginFailed(hint)
@@ -427,5 +481,55 @@ final class NASClient {
             throw NASError.operationFailed("\(hint)（接口：\(api)）")
         }
         return json
+    }
+
+    // MARK: - 宽松取值（DSM 同一字段时而是数字、时而是字符串）
+    private static func string(_ value: Any?) -> String? {
+        if let text = value as? String { return text.isEmpty ? nil : text }
+        if let number = value as? NSNumber { return number.stringValue }
+        return nil
+    }
+
+    private static func int(_ value: Any?) -> Int? {
+        if let number = value as? NSNumber { return number.intValue }
+        if let text = value as? String { return Int(text.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+
+    private static func double(_ value: Any?) -> Double? {
+        if let number = value as? NSNumber { return number.doubleValue }
+        if let text = value as? String { return Double(text.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+
+    private static func int64(_ value: Any?) -> Int64? {
+        if let number = value as? NSNumber { return number.int64Value }
+        if let text = value as? String { return Int64(text.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+
+    /// Audio Station 会把多值流派重复拼接并在 128 字节处截断，这里去重后合并。
+    private static func normalizedGenre(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var seen = Set<String>()
+        var result: [String] = []
+        for piece in raw.components(separatedBy: ";")
+            .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !piece.isEmpty {
+            if seen.insert(piece).inserted { result.append(piece) }
+        }
+        return result.isEmpty ? nil : result.joined(separator: "; ")
+    }
+
+    /// 容器格式优先取 song_audio.container，否则退回文件扩展名。
+    private static func fileExtension(for item: NASItem) -> String? {
+        if let container = item.container, !container.isEmpty {
+            let trimmed = container.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased()
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let path = item.path {
+            let ext = (path as NSString).pathExtension.lowercased()
+            return ext.isEmpty ? nil : ext
+        }
+        return nil
     }
 }
