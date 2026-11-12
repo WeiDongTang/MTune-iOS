@@ -627,10 +627,14 @@ def build_backend_response(user_id: str, *, include_replies: bool = True) -> dic
         if assigned:
             response["public_user_id"] = assigned
 
+    # 公告：始终下发（含「已关闭」状态），App 才能感知管理员关闭公告并清除本地横幅。
+    # 三个字段均为契约字段，App 的 BackendResponse 会显式解析。fail-open 兜底响应
+    # （见 main.py _FailOpenMiddleware）不含这些字段，App 会保持本地公告现状，
+    # 因此后端异常时既不会误弹、也不会误清，不影响 App 正常使用。
     announcement = get_announcement()
-    if announcement["enabled"] and announcement["text"]:
-        # BackendResponse 未定义该字段，Swift Decodable 会忽略多余 key，不影响解析
-        response["announcement"] = announcement["text"]
+    response["announcement"] = announcement["text"] if announcement["enabled"] else ""
+    response["announcement_enabled"] = announcement["enabled"]
+    response["announcement_updated_at"] = announcement["updated_at"]
 
     if include_replies:
         response["feedback_replies"] = list_replies_for_user(user_id)

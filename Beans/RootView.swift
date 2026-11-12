@@ -404,6 +404,16 @@ struct RootView: View {
             let request = notification.object as? BeansThemeToggleRequest
             beginThemeReveal(from: request?.location)
         }
+        // 自建后端公告常在 register/heartbeat 回包后才写入，晚于启动时 .task 的
+        // 一次性弹窗检查。@AppStorage 感知 UserDefaults 变化后触发 onChange，重新判定
+        // 弹窗；内部有 seenKey 内容指纹去重，不会重复弹。首页横幅由 DiscoverView 的
+        // @AppStorage 自动刷新，无需额外处理。
+        .onChange(of: remoteAnnouncementUpdatedAt) { _ in
+            Task { @MainActor in
+                await Task.yield()
+                presentRemoteAnnouncementIfNeeded()
+            }
+        }
         .sheet(isPresented: $showWhatsNew) {
             WhatsNewSheet()
         }

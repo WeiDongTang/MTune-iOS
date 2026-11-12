@@ -100,6 +100,15 @@ enum BeansBackendSettings {
     static let exclusiveIDKey = "beans.backend.exclusiveID"
     static let exclusiveIDBadgeStyleKey = "beans.backend.exclusiveIDBadgeStyle"
     static let publicIDRevisionKey = "beans.backend.publicIDRevision"
+
+    // 远程公告：与 RootView / DiscoverView / RemoteControlStore 的 @AppStorage key 严格一致
+    static let announcementEnabledKey = "beans.remoteAnnouncement.enabled"
+    static let announcementTextKey = "beans.remoteAnnouncement.text"
+    static let announcementUpdatedAtKey = "beans.remoteAnnouncement.updatedAt"
+    static let announcementImageURLKey = "beans.remoteAnnouncement.imageURL"
+    static let announcementMediaURLKey = "beans.remoteAnnouncement.mediaURL"
+    static let announcementMediaTypeKey = "beans.remoteAnnouncement.mediaType"
+    static let announcementTextColorKey = "beans.remoteAnnouncement.textColor"
 }
 
 /// 启动时向后台上报基础设备信息；IP 由后台从请求中获取。
@@ -834,7 +843,58 @@ final class DeviceReporter {
         if let downloadGlobalEnabled = response.downloadGlobalEnabled {
             UserDefaults.standard.set(downloadGlobalEnabled, forKey: BeansBackendSettings.downloadGlobalUnlockKey)
         }
+        applyRemoteAnnouncement(response)
         FeedbackHistoryStore.shared.receiveServerReplies(response.feedbackReplies)
+    }
+
+    /// 把自建后端下发的公告写入 `beans.remoteAnnouncement.*`，供 RootView 启动弹窗与
+    /// DiscoverView 首页横幅消费。
+    ///
+    /// - fail-open：只有后端明确下发 `announcement_enabled` 才处理；后端未部署 / 异常 /
+    ///   网关错误页等中性响应不带该字段，保持本地公告现状，既不误弹也不误清。
+    /// - 防抖动：逐项比对，内容完全不变时一个字节都不写，避免心跳（60s）反复触发
+    ///   SwiftUI 视图重建 —— 这是历史上「首页上下抖动」的根因，绝不重犯。
+    /// - 内容指纹由 updatedAt 驱动，公告变更时 RootView / DiscoverView 的
+    ///   seenKey / bannerDismissedKey 会自动失效并重新弹出。
+    private func applyRemoteAnnouncement(_ response: BackendResponse) {
+        guard let enabled = response.announcementEnabled else { return }
+        let defaults = UserDefaults.standard
+        let text = response.announcement ?? ""
+        let updatedAt = response.announcementUpdatedAt ?? ""
+        let shouldShow = enabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        // 本后端只下发纯文本公告，媒体字段统一清空，避免历史云控残留叠加展示。
+        let target: [(String, Any)] = [
+            (BeansBackendSettings.announcementEnabledKey, shouldShow),
+            (BeansBackendSettings.announcementTextKey, text),
+            (BeansBackendSettings.announcementUpdatedAtKey, updatedAt),
+            (BeansBackendSettings.announcementImageURLKey, ""),
+            (BeansBackendSettings.announcementMediaURLKey, ""),
+            (BeansBackendSettings.announcementMediaTypeKey, ""),
+            (BeansBackendSettings.announcementTextColorKey, "")
+        ]
+
+        var changed = false
+        for (key, value) in target {
+            if let flag = value as? Bool {
+                if defaults.object(forKey: key) == nil || defaults.bool(forKey: key) != flag {
+                    changed = true
+                    break
+                }
+            } else if let string = value as? String {
+                if (defaults.string(forKey: key) ?? "") != string {
+                    changed = true
+                    break
+                }
+            }
+        }
+        guard changed else { return }
+
+        for (key, value) in target {
+            defaults.set(value, forKey: key)
+        }
+        // @AppStorage 会感知 UserDefaults 变化；RootView 用 .onChange(of: updatedAt)
+        // 在回包写入后重新判定弹窗，DiscoverView 横幅则由 @AppStorage 自动刷新。
     }
 
     private func decodeResponse(_ data: Data) throws -> BackendResponse {
@@ -861,9 +921,13 @@ private struct BackendResponse: Decodable {
     let feedbackID: String?
     let submittedAt: String?
     let feedbackReplies: [FeedbackReply]
+    // 公告（自建后端经 register/heartbeat 下发；三字段齐全才视为有效公告契约）
+    let announcement: String?
+    let announcementEnabled: Bool?
+    let announcementUpdatedAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case ok, message, blocked
+        case ok, message, blocked, announcement
         case publicUserID = "public_user_id"
         case exclusiveID = "exclusive_id"
         case exclusiveBadgeStyle = "exclusive_badge_style"
@@ -874,6 +938,8 @@ private struct BackendResponse: Decodable {
         case feedbackID = "feedback_id"
         case submittedAt = "submitted_at"
         case feedbackReplies = "feedback_replies"
+        case announcementEnabled = "announcement_enabled"
+        case announcementUpdatedAt = "announcement_updated_at"
     }
 
     init(from decoder: Decoder) throws {
@@ -894,6 +960,9 @@ private struct BackendResponse: Decodable {
             [FeedbackReply].self,
             forKey: .feedbackReplies
         ) ?? []
+        announcement = try container.decodeIfPresent(String.self, forKey: .announcement)
+        announcementEnabled = try container.decodeIfPresent(Bool.self, forKey: .announcementEnabled)
+        announcementUpdatedAt = try container.decodeIfPresent(String.self, forKey: .announcementUpdatedAt)
     }
 
     init() {
@@ -910,6 +979,9 @@ private struct BackendResponse: Decodable {
         feedbackID = nil
         submittedAt = nil
         feedbackReplies = []
+        announcement = nil
+        announcementEnabled = nil
+        announcementUpdatedAt = nil
     }
 }
 

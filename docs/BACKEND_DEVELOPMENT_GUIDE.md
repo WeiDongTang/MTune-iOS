@@ -2,7 +2,7 @@
 
 > 目标读者：需要为 MTune iOS App 编写 / 替换**配套后台服务**的开发者 / AI Coding Agent。
 > 本文所有接口、字段名、鉴权方式、云控参数均**逐行核对自当前工程源码**，可直接作为实现契约使用。
-> 适用版本：MTune **3.3.1 (build 6)**。
+> 适用版本：MTune **3.3.2 (build 7)**。
 >
 > ## ⚠️ v3.3 现状（务必先读）
 >
@@ -97,7 +97,7 @@ private func applyServerState(
 ### 1.3 `Server/` 可运行实现
 
 仓库 `Server/` 目录提供完整实现：Python FastAPI + uvicorn + httpx + sqlite3，`docker compose up -d --build` 一键部署，
-自带现代化深色科技风的**管理后台 UI**（`/admin`，`ADMIN_TOKEN` 口令保护：概览仪表盘 / 设备 / 反馈 / 公告 / 下载授权 / 专属 ID / 汽水配置 / 接口自检）。
+自带**管理后台 UI**（`/admin`，`ADMIN_TOKEN` 口令保护：概览仪表盘 / 设备 / 反馈 / 公告 / 下载授权 / 专属 ID / 汽水配置 / 接口自检）；支持深色 / 浅色双主题、宽屏自适应、完整设备码一键复制与快捷授予。
 目录含 `Dockerfile`、`docker-compose.yml`、`.env.example`、`Caddyfile`、`README.md`。域名 `https://mtune.naeeo.com` 已配置 SSL，**SSL 在外部反代终止**。
 
 ```bash
@@ -281,8 +281,8 @@ if let badgeStyle = response.exclusiveBadgeStyle {
 | `device_name` | `iPhone` | `UIDevice.current.model` |
 | `system` | `iOS 26.1` | 系统名 + 版本 |
 | `system_version` | `26.1` | 系统版本 |
-| `app_version` | `3.3.1` | `UpdateChecker.currentVersion` |
-| `app_build` | `6` | `CFBundleVersion` |
+| `app_version` | `3.3.2` | `UpdateChecker.currentVersion` |
+| `app_build` | `7` | `CFBundleVersion` |
 | `listening_seconds` | `12345` | 累计听歌秒数（取整） |
 | `listening_play_count` | `678` | 累计播放次数 |
 | `event` | `register` | 仅 `register` 追加 |
@@ -432,7 +432,7 @@ if let badgeStyle = response.exclusiveBadgeStyle {
 {
   "user_id":"...", "public_user_id":"5201314", "device_model":"iPhone15,3",
   "device_name":"iPhone", "system_name":"iOS", "system_version":"26.1",
-  "app_version":"3.3.1", "app_build":"6", "last_seen_at":"...",
+  "app_version":"3.3.2", "app_build":"7", "last_seen_at":"...",
   "enabled":true, "changed_at":"..."
 }
 ```
@@ -482,7 +482,19 @@ if let badgeStyle = response.exclusiveBadgeStyle {
 | `listening_seconds` / `listening_play_count` | `PlayerManager.mergeServerListeningStats` + 发 `.beansListeningStatsDidSync` | 合并服务端听歌统计 |
 | `feedback_replies` | `FeedbackHistoryStore.receiveServerReplies` | 反馈回复展示 |
 | `feedback_id` / `submitted_at` | `FeedbackSubmissionResult` | 反馈提交回执 |
+| `announcement` / `announcement_enabled` / `announcement_updated_at`（**v3.3.2 新增**） | `beans.remoteAnnouncement.{text,enabled,updatedAt}` 等 | 启动弹窗（`RootView`）与首页横幅（`DiscoverView`）展示公告；关闭时撤下横幅 |
 | `ok` / `message` | — | 成功/失败判定 |
+
+> **v3.3.2 公告接通说明**：服务端 `db.build_backend_response` 在 register / heartbeat 中
+> **始终**下发 `announcement` / `announcement_enabled` / `announcement_updated_at`（含关闭态），
+> App `BackendResponse` 显式解析这三个字段，`applyServerState`（`ok==true` 门禁内）调用
+> `applyRemoteAnnouncement` 落地到 `beans.remoteAnnouncement.*`：
+> - **防抖动**：逐项比对，内容完全不变时不写任何 UserDefaults，避免心跳反复触发 SwiftUI 重建；
+> - **fail-open**：缺设备码的中性响应与 `_FailOpenMiddleware` 兜底**不含**公告字段，
+>   App 因 `announcementEnabled == nil` 保持本地公告现状，后端异常时既不误弹、也不误清；
+> - **弹窗时序**：公告回包可能晚于 RootView 启动 `.task` 的一次性检查，改用
+>   `.onChange(of: 公告时间戳)` 在写入后重新判定；横幅由 `@AppStorage` 自动刷新。
+> - `RemoteControlStore` 云控仍为空实现（与公告链路无关，见 §7.2）。
 
 **`blocked` 的强控制力**（`PlayerManager.swift` 多处 `guard ensurePlaybackAllowed()`）：
 
@@ -514,7 +526,9 @@ private func ensurePlaybackAllowed() -> Bool {
 | `updated_at` | `beans.remoteAnnouncement.updatedAt` | 更新时间 |
 | `platforms.netease` / `.qq` / `.kugou` | 对应平台开关 Key | **控制在线音源平台是否可用** |
 
-> 自建后端的参数下发走 §7.1 的 `DeviceReporter` 主链路，**不经 `RemoteControlStore`**；公告请用 §6.3 的开发者接口或管理后台 `/admin → 公告`。
+> 自建后端的参数下发走 §7.1 的 `DeviceReporter` 主链路，**不经 `RemoteControlStore`**；
+> **v3.3.2 起公告已接通该主链路**（register / heartbeat 下发，App 落地到上述同名 key）。
+> §6.3 的开发者接口与 `/admin → 公告` 仍用于「开发者工具内编辑公告」，二者写入的是同一份服务端公告数据。
 > ⚠️ **v3.0 抖动根因提示**：原项目正是因为「首页首次打开时云控回包**批量写 UserDefaults**，
 > 触发 SwiftUI 视图反复重建」导致整页周期性上下抖动（详见 CHANGELOG）。
 > 若未来恢复云控，务必：① 合并为一次性写入、② 值未变则不写、③ 避免在主线程首个渲染帧内批量 `@AppStorage` 变更。

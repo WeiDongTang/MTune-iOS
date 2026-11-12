@@ -1,5 +1,36 @@
 # MTune 更新日志
 
+## 3.3.2 (build 7)（2026-11-12）
+
+> 本轮针对「后端已部署后的真机反馈」：后台重做 + 公告链路修复。App 端需重新构建 IPA；Server 端重新部署即可，两者共用 `mtune.naeeo.com`。
+
+### 问题修复
+
+- **修复「后台发布公告后 App 无任何显示」**：这是 App 端接线缺口，非后端故障。服务端
+  `db.build_backend_response` 一直在下发 `announcement`，但 App 的 `BackendResponse`
+  未声明该字段，Swift `Decodable` 静默忽略；而 App 早已内置公告启动弹窗（`RootView`）
+  与首页横幅（`DiscoverView`），二者读 `beans.remoteAnnouncement.*`，唯一写入方
+  `RemoteControlStore.apply()` 从未被调用（云控 `refreshIfNeeded` 为空实现）。
+  本版在 `DeviceReporter.applyServerState` 中把公告落地到这批 `@AppStorage` key。
+- **公告双向生效**：`build_backend_response` 改为始终下发 `announcement` /
+  `announcement_enabled` / `announcement_updated_at`（含关闭态），App 才能感知
+  「公告被关闭」并撤下横幅。缺设备码的中性响应与 fail-open 兜底**不带**公告字段，
+  App 保持本地现状 —— 后端异常时既不误弹、也不误清，不影响正常使用。
+- **防抖动**：公告落地逐项比对，内容完全不变时一个字节都不写，避免心跳（60s）
+  反复触发 SwiftUI 视图重建（历史「首页上下抖动」根因）。弹窗用
+  `.onChange(of: 公告时间戳)` 在回包写入后重新判定，内部有 `seenKey` 内容指纹去重。
+- **后台设备码被截断**：后台 JS 的 `short()` 曾把设备码截成「前 9…后 7」，导致管理员
+  看不到完整码、无法复制到「专属 ID」授予。本版三张表改为完整展示 + 一键复制。
+
+### 新增 / 优化
+
+- **管理后台 UI 重做**（`Server/app/web/`）：深浅双主题一键切换（本地记忆 + 跟随系统 +
+  防闪烁）、完全响应式（宽屏铺满不留白、多断点、移动端友好）、克制专业的低饱和配色、
+  统一组件层级。沿用全部 DOM 契约与 API 路径，纯原生 HTML/CSS/JS、无外部依赖、离线可用。
+- **后台功能优化**：设备行可直接「授予专属 ID / 授权下载」并自动带入完整设备码；
+  公告编辑字数统计与贴近 App 的预览卡片；各列表空态 / 加载态、防重复提交、危险操作确认。
+- 后端契约冒烟 14/14 通过（含关闭公告、心跳下发、fail-open 中性响应）；全量 Swift 括号配平 0 异常。
+
 ## 3.3.1 (build 6)（2026-11-12）
 
 ### 问题修复

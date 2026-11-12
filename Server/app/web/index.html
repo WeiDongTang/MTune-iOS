@@ -3,14 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#070a18">
+<meta name="theme-color" content="#0e121b">
 <title>MTune 控制台</title>
+<script>
+/* 最早执行：根据记忆 / 系统偏好设置初始主题，避免刷新时闪白或闪黑 */
+(function () {
+  var t;
+  try {
+    var saved = localStorage.getItem('mtune_theme');
+    var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    t = (saved === 'light' || saved === 'dark') ? saved : (dark ? 'dark' : 'light');
+  } catch (e) { t = 'light'; }
+  document.documentElement.setAttribute('data-theme', t);
+})();
+</script>
 <link rel="stylesheet" href="/admin/style.css">
 </head>
 <body>
-<div class="bg-orbs" aria-hidden="true">
-  <span class="orb orb-a"></span><span class="orb orb-b"></span><span class="orb orb-c"></span>
-</div>
 
 <!-- 登录 -->
 <div id="login-overlay" class="overlay hidden">
@@ -27,7 +36,7 @@
 
 <!-- 主体 -->
 <div id="app" class="app-shell hidden">
-  <aside class="sidebar glass">
+  <aside class="sidebar">
     <div class="brand">
       <div class="brand-logo">M</div>
       <div class="brand-text">
@@ -36,18 +45,18 @@
       </div>
     </div>
     <nav id="nav" class="nav">
-      <button data-page="overview" class="nav-item active"><i>◈</i><span>概览</span></button>
-      <button data-page="devices" class="nav-item"><i>▣</i><span>设备</span></button>
-      <button data-page="feedback" class="nav-item"><i>✉</i><span>反馈</span></button>
-      <button data-page="announcement" class="nav-item"><i>❝</i><span>公告</span></button>
-      <button data-page="download" class="nav-item"><i>⇩</i><span>下载授权</span></button>
-      <button data-page="exclusive" class="nav-item"><i>✦</i><span>专属 ID</span></button>
-      <button data-page="qishui" class="nav-item"><i>♫</i><span>汽水配置</span></button>
-      <button data-page="diagnostics" class="nav-item"><i>⌁</i><span>接口自检</span></button>
+      <button data-page="overview" class="nav-item active" type="button"><i>◈</i><span>概览</span></button>
+      <button data-page="devices" class="nav-item" type="button"><i>▣</i><span>设备</span></button>
+      <button data-page="feedback" class="nav-item" type="button"><i>✉</i><span>反馈</span></button>
+      <button data-page="announcement" class="nav-item" type="button"><i>❝</i><span>公告</span></button>
+      <button data-page="download" class="nav-item" type="button"><i>⇩</i><span>下载授权</span></button>
+      <button data-page="exclusive" class="nav-item" type="button"><i>✦</i><span>专属 ID</span></button>
+      <button data-page="qishui" class="nav-item" type="button"><i>♫</i><span>汽水配置</span></button>
+      <button data-page="diagnostics" class="nav-item" type="button"><i>⌁</i><span>接口自检</span></button>
     </nav>
     <div class="sidebar-foot">
       <div class="status-line"><span id="health-dot" class="dot"></span><span id="health-text">检测中…</span></div>
-      <div class="side-meta"><span id="side-version">v1.0.0</span><button id="logout-btn" class="link-btn">退出</button></div>
+      <div class="side-meta"><span id="side-version">v1.0.0</span><button id="logout-btn" class="link-btn" type="button">退出</button></div>
     </div>
   </aside>
 
@@ -55,6 +64,14 @@
     <header class="topbar">
       <div class="crumb"><span class="crumb-logo">/</span><span id="page-title">概览</span></div>
       <div class="top-actions">
+        <button id="refresh-btn" class="icon-btn" type="button" title="刷新当前页" aria-label="刷新当前页">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          <span class="btn-label">刷新</span>
+        </button>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换深浅主题" title="切换深浅主题">
+          <svg class="ico ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+          <svg class="ico ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        </button>
         <span id="global-pill" class="pill">全局下载：—</span>
         <span id="time-pill" class="pill ghost-pill">—</span>
       </div>
@@ -78,10 +95,10 @@
         <div class="card glass">
           <h3>快捷操作</h3>
           <div class="quick-actions">
-            <button class="btn" data-goto="announcement">编辑公告</button>
-            <button class="btn" data-goto="download">下载授权</button>
-            <button class="btn" data-goto="qishui">汽水凭证</button>
-            <button class="btn" data-goto="diagnostics">接口自检</button>
+            <button class="btn" data-goto="announcement" type="button">编辑公告</button>
+            <button class="btn" data-goto="download" type="button">下载授权</button>
+            <button class="btn" data-goto="qishui" type="button">汽水凭证</button>
+            <button class="btn" data-goto="diagnostics" type="button">接口自检</button>
           </div>
         </div>
       </section>
@@ -93,7 +110,7 @@
             <h3>设备列表</h3>
             <div class="row">
               <input id="device-search" placeholder="搜索设备码 / 用户 ID / 机型">
-              <button id="device-refresh" class="btn">刷新</button>
+              <button id="device-refresh" class="btn" type="button">刷新</button>
             </div>
           </div>
           <div class="table-wrap"><table id="devices-table"></table></div>
@@ -103,7 +120,7 @@
       <!-- 反馈 -->
       <section id="page-feedback" class="page">
         <div class="card glass">
-          <div class="card-head"><h3>问题反馈</h3><button id="feedback-refresh" class="btn">刷新</button></div>
+          <div class="card-head"><h3>问题反馈</h3><button id="feedback-refresh" class="btn" type="button">刷新</button></div>
           <div id="feedback-list" class="feedback-list"></div>
         </div>
       </section>
@@ -114,8 +131,9 @@
           <div class="card glass">
             <h3>公告编辑</h3>
             <label class="switch-row"><span>启用公告</span><input type="checkbox" id="ann-enabled" class="switch"></label>
+            <div class="field-head"><span>公告内容</span><span id="ann-count" class="char-count">0 / 8000</span></div>
             <textarea id="ann-text" rows="9" maxlength="8000" placeholder="输入公告内容，支持多行文本（最多 8000 字）"></textarea>
-            <div class="row"><button id="ann-save" class="btn primary">保存公告</button><span id="ann-updated" class="muted"></span></div>
+            <div class="row"><button id="ann-save" class="btn primary" type="button">保存公告</button><span id="ann-updated" class="muted"></span></div>
           </div>
           <div class="card glass">
             <h3>实时预览</h3>
@@ -135,8 +153,8 @@
           <h3>单设备授权</h3>
           <div class="row wrap">
             <input id="dl-user" placeholder="设备码 user_id">
-            <button id="dl-grant" class="btn primary">授权下载</button>
-            <button id="dl-revoke" class="btn danger">取消授权</button>
+            <button id="dl-grant" class="btn primary" type="button">授权下载</button>
+            <button id="dl-revoke" class="btn danger" type="button">取消授权</button>
           </div>
           <div class="table-wrap"><table id="dl-table"></table></div>
         </div>
@@ -150,7 +168,7 @@
             <label>设备码 user_id<input id="ex-user" placeholder="user_id"></label>
             <label>专属展示 ID（≤24 字，留空不改）<input id="ex-public" placeholder="例如 5201314"></label>
             <label>徽章样式<select id="ex-style"><option value="black_purple_gold">黑紫金</option><option value="classic_gold">经典金色</option></select></label>
-            <div class="form-actions"><button id="ex-grant" class="btn primary">授予</button><button id="ex-revoke" class="btn danger">取消</button></div>
+            <div class="form-actions"><button id="ex-grant" class="btn primary" type="button">授予</button><button id="ex-revoke" class="btn danger" type="button">取消</button></div>
           </div>
         </div>
         <div class="card glass">
@@ -171,7 +189,7 @@
             <label>Device ID<input id="qs-device" placeholder="留空自动生成 16 位"></label>
             <label>Install ID (iid)<input id="qs-install" placeholder="留空自动生成 16 位"></label>
           </div>
-          <div class="row"><button id="qs-save" class="btn primary">保存配置</button><button id="qs-test" class="btn">测试连通性</button></div>
+          <div class="row"><button id="qs-save" class="btn primary" type="button">保存配置</button><button id="qs-test" class="btn" type="button">测试连通性</button></div>
           <div id="qs-result" class="result-box"></div>
         </div>
       </section>
@@ -179,7 +197,7 @@
       <!-- 接口自检 -->
       <section id="page-diagnostics" class="page">
         <div class="card glass">
-          <div class="card-head"><h3>接口健康检查</h3><button id="diag-refresh" class="btn">重新检测</button></div>
+          <div class="card-head"><h3>接口健康检查</h3><button id="diag-refresh" class="btn" type="button">重新检测</button></div>
           <div id="diag-endpoints" class="diag-list"></div>
         </div>
         <div class="card glass">

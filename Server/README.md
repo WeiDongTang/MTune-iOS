@@ -86,8 +86,8 @@ curl http://127.0.0.1:8080/qishui/health     # {"code":0,...,"data":{"status":"o
 | 方法 | 路径 | 说明 / 返回要点 |
 |---|---|---|
 | GET | `/beans/health` | `{ok:true,status:"ok",version}` |
-| POST | `/beans/register` | JSON `devicePayload()`，upsert 设备，返回云控 `BackendResponse`（`ok:true`） |
-| POST | `/beans/heartbeat` | 同上，刷新 `last_seen_at`（register 失败时客户端也兜底打此路径） |
+| POST | `/beans/register` | JSON `devicePayload()`，upsert 设备，返回云控 `BackendResponse`（`ok:true`）；**含公告三字段** `announcement` / `announcement_enabled` / `announcement_updated_at`（始终下发，含关闭态，供 App 启动弹窗与首页横幅消费） |
+| POST | `/beans/heartbeat` | 同上，刷新 `last_seen_at`（register 失败时客户端也兜底打此路径），同样携带公告三字段 |
 | POST | `/beans/feedback` | `multipart/form-data`，字段含 `user_id/phone_model/phone_system/problem` + 设备字段 + 多个 `attachments[]`（≤50MB，≤4 个）；返回 `ok:true, feedback_id, submitted_at, download_unlocked:true` |
 | GET | `/beans/feedback/mine?user_id=` | `{ok:true, feedback:[...]}`，每条含 `id/submitted_at/problem/attachments/replies` |
 | DELETE | `/beans/feedback/mine/{id}` | Header `X-MTune-User-ID`，校验归属，`{ok:true}` |
@@ -148,17 +148,20 @@ bytecdn.cn / snssdk.com 等），重定向逐跳校验，响应体 ≤50MB。失
 访问 `https://mtune.naeeo.com/admin/`，首次输入 `ADMIN_TOKEN`（存 localStorage，之后每次请求带
 `X-Admin-Token`）。8 个页面：
 
-1. **概览**：设备总数 / 在线数 / 反馈数 / 下载授权数 + 运行状态 + 最近反馈
-2. **设备**：可搜索设备列表，可拉黑 / 解封
+1. **概览**：设备总数 / 在线数 / 在线率 / 反馈数 / 下载授权数 + 运行状态 + 最近反馈
+2. **设备**：可搜索设备列表；展示**完整设备码**（等宽可换行，一键复制），可拉黑 / 解封，
+   并可一键「授予专属 ID / 授权下载」（自动把完整设备码带入对应页面，无需手动复制）
 3. **反馈**：查看问题、附件（图片缩略图 / 文件下载）、回复、删除工单
-4. **公告**：启用开关 + 文本编辑 + 实时预览
+4. **公告**：启用开关 + 文本编辑（字数统计）+ 贴近 App 的卡片式实时预览
 5. **下载授权**：全局开关 + 单设备授权 / 取消
 6. **专属 ID**：授予 / 取消专属 ID、展示 ID、徽章样式
 7. **汽水配置**：填写 Cookie / X-Helios / X-Medusa / Device ID / Install ID，保存即时生效；
    「测试连通性」调用 `/qishui/health` 与 `/qishui/search/mixed?keywords=周杰伦`
 8. **接口自检**：逐端点探测 + 服务端诊断（版本、DB、表计数、凭证状态、默认口令提醒）
 
-UI 为原生 HTML/CSS/JS，深色科技风玻璃拟态、响应式，**不依赖任何 CDN/外部资源，离线可用**。
+UI 为原生 HTML/CSS/JS，**深色 / 浅色双主题一键切换**（本地记忆 + 跟随系统 + 防闪烁）、
+低饱和专业配色、宽屏流式自适应铺满且移动端友好，**不依赖任何 CDN/外部资源，离线可用**。
+顶部提供主题切换与「刷新当前页」，各表单含空/加载态与防重复提交。
 
 ---
 
@@ -214,8 +217,11 @@ PC 客户端（汽水音乐 Windows 版）抓包：
    客户端需配合 `/qishui/decrypt/spade` 取得的 AES key 自行解密。`crypto.py` 已提供
    spade_a 解密（精确移植自开源 soda-decrypt）与 CENC 单样本解密工具函数，但**未对接真实
    加密资源做端到端验证**。
-3. **公告下发**：后台可编辑公告并通过 register/heartbeat 附带 `announcement` 字段，
-   但当前 App 的 `BackendResponse` 未定义该字段（会被忽略），普通用户侧展示需 App 端配合。
+3. **公告下发（v3.3.2 起已接通）**：后台可编辑公告，register/heartbeat 始终附带
+   `announcement` / `announcement_enabled` / `announcement_updated_at`（含关闭态）。
+   App 端 `BackendResponse` 已显式解析并落地到 `beans.remoteAnnouncement.*`，
+   公告可在**启动弹窗（RootView）与首页横幅（DiscoverView）**展示；管理员关闭公告后
+   App 会自动撤下横幅。需 App 版本 ≥ 3.3.2，旧版 App 不消费这些字段（不影响其它功能）。
 4. **开发者接口默认弱鉴权**：为 fail-open，默认不强制白名单；可用 `DEVELOPER_USER_IDS` 收紧。
    管理后台独立用 `ADMIN_TOKEN`，两者互不依赖。
 5. **静态页公开**：登录框需先加载，故 `/admin` 静态资源公开；仅数据接口受保护。

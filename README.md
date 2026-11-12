@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.3.1（build 6）**。
+> 当前版本 **3.3.2（build 7）**。
 
 MTune 面向「音乐主要存在自家 NAS 里」的用户：装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
 v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（设备注册、反馈、公告与汽水音乐解析），
@@ -36,7 +36,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.mtune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `MTune`（`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`） |
-| 当前版本 | **3.3.1（build 6）** |
+| 当前版本 | **3.3.2（build 7）** |
 
 ### 安装
 
@@ -102,8 +102,10 @@ v3.3 起，App 默认连接一个**可选的自建后端** `https://mtune.naeeo.
 - `/qishui/*`：汽水音乐解析（歌单 / 搜索 / 播放直链 / 歌词 / 评论）。
 
 后端是独立项目，位于仓库的 **[`Server/`](Server/)** 目录：Python FastAPI + uvicorn + httpx + sqlite3，
-可一键用 Docker 部署，并自带一个现代化深色科技风的**管理后台 UI**（`/admin`，由 `ADMIN_TOKEN` 口令保护：
-概览仪表盘 / 设备 / 反馈 / 公告 / 下载授权 / 专属 ID / 汽水配置 / 接口自检）。域名已配置 SSL，SSL 在外部反代终止。
+可一键用 Docker 部署，并自带**管理后台 UI**（`/admin`，由 `ADMIN_TOKEN` 口令保护：
+概览仪表盘 / 设备 / 反馈 / 公告 / 下载授权 / 专属 ID / 汽水配置 / 接口自检）。后台支持
+**深色 / 浅色双主题一键切换**（本地记忆 + 跟随系统）、宽屏自适应铺满、移动端友好；设备列表展示完整
+设备码并支持一键复制，可从设备行快捷授予专属 ID / 授权下载。域名已配置 SSL，SSL 在外部反代终止。
 
 ```bash
 cd Server && cp .env.example .env && docker compose up -d --build
