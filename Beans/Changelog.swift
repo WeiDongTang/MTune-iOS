@@ -75,6 +75,19 @@ enum ChangelogStore {
 
     static let logs: [VersionLog] = [
         VersionLog(
+            id: "3.3.7",
+            version: "3.3.7",
+            title: "MTune",
+            features: [
+                "播放 NAS 歌曲时，Apple Music 与唱片模式的大播放页也能正常显示封面"
+            ],
+            fixes: [
+                "修复 v3.3.6 遗留问题：只有经典封面风格显示 NAS 封面，切到 Apple Music 或唱片模式后大封面空白",
+                "根因是三种播放器风格各自独立计算封面 URL，v3.3.6 只补齐了经典封面的取值链；现将两个独立视图统一为 customCovers → nasArtworkURL → coverURL",
+                "仅改两个视图的封面取值，NAS 播放层、歌词、曲库、后端与在线歌曲封面逻辑均不变"
+            ]
+        ),
+        VersionLog(
             id: "3.3.6",
             version: "3.3.6",
             title: "MTune",

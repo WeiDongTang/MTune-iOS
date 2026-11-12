@@ -1,5 +1,37 @@
 # MTune 更新日志
 
+## 3.3.7 (build 12)（2026-11-12）
+
+**纯修复版：补齐 NAS 歌曲在「Apple Music」「唱片模式」两种播放器风格下的大封面。** 无新增功能、Server 端无需重新部署。
+
+### 现象与定位
+
+用户实测反馈：v3.3.6 之后，播放 NAS 歌曲时**只有「经典封面」风格的全屏播放页能看到封面，切换到「Apple Music」或「唱片模式」后大封面都是空白**；锁屏 / 通知栏 / 底部 mini 条 / NAS 曲库列表封面依旧正常。
+
+根因是三种播放器风格并非同一套视图，各自独立计算封面 URL：
+
+| 播放器风格 | 承载视图 | 大封面取值 | v3.3.6 结果 |
+|---|---|---|---|
+| 经典封面 | `PlayerView` 自身 | `displayCoverURL`（v3.3.6 已补 `player.nasArtworkURL`） | 正常 |
+| Apple Music | `ReferencePlaybackView`（独立视图） | 自己的 `displayCoverURL = customCovers.url(for: song) ?? song?.coverURL` | 空白 |
+| 唱片模式 | `RecordPlayerView`（独立视图） | 自己的 `displayCoverURL = customCovers.url(for: song) ?? song?.coverURL` | 空白 |
+
+NAS 曲目由 `asSong()` 生成时 `coverURL` 为 `nil`（封面无法用裸 URL 加载，需 `_sid` / 鉴权头），真正的封面是 `NASArtworkStore` 鉴权下载后落成的 `file://` 本地 JPEG，再由 `PlayerManager.nasArtworkURL` 发布。v3.3.6 只改了 `PlayerView` 的取值链，另两个独立视图沿用旧逻辑，自然拿不到封面。
+
+### 修复（两处，与经典封面 / mini 条 / 锁屏取值统一）
+
+- `Beans/ReferencePlaybackView.swift` — `displayCoverURL` 改为 `customCovers.url(for: song) ?? player.nasArtworkURL ?? song?.coverURL`。该视图本就持有 `@EnvironmentObject var player`，`@Published` 封面到位后自动刷新；大封面、歌词页小封面、模糊背景一并生效。
+- `Beans/RecordPlayerView.swift` — 同样补齐 `player.nasArtworkURL`。唱片盘面 `RecordModeDiscView` 内部复用 `CoverImage`，且 `SmoothRecordDiscView` 以 `renderedCoverURL != coverURL` 判定重建，封面由 `nil` 变为 `file://` 时会正确重绘。
+
+延续 v3.3.6 已有能力，无需重复改动：`CoverImage` 对 `file://` 同步直读、`CoverBlurBackground` 本地预览图、封面取色 `url.isFileURL` 分支。队列中非当前曲目的封面仍走 `song.coverURL`（NAS 队列缩略图属于另一话题，本版不动）。
+
+### 兼容与验证边界
+
+- 继续 iOS 16 最低、产物仍为未签名 `.ipa`；本机无 Xcode/swiftc，真实编译由 GitHub Actions 验证。
+- 本次只改两个独立播放器视图的封面取值，不触碰 NAS 播放层、歌词、曲库、入口、`Song` 模型 / 持久化与 Server 端。
+- `nasArtworkURL` 切歌即清空、仅当前 NAS 曲目非 nil，在线歌曲封面显示逻辑零影响。
+- 真机需重装新 IPA 后确认：在播放器设置里依次切「经典封面 / Apple Music / 唱片模式」，播放群晖 / 飞牛 / OpenSubsonic 歌曲，三种风格大封面均出现；切换风格、进出歌词页后仍稳定显示。
+
 ## 3.3.6 (build 11)（2026-11-12）
 
 **纯修复版，只解决播放 NAS 歌曲时「播放页大封面空白」这一个问题。** 无新增功能、Server 端无需重新部署。

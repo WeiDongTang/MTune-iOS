@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.3.6（build 11）**。
+> 当前版本 **3.3.7（build 12）**。
 
 MTune 面向「音乐主要存在自家 NAS 里」的用户：装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
 v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（设备注册、反馈、公告与汽水音乐解析），
@@ -36,7 +36,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.mtune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `MTune`（`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`） |
-| 当前版本 | **3.3.6（build 11）** |
+| 当前版本 | **3.3.7（build 12）** |
 
 ### 安装
 
@@ -123,6 +123,12 @@ NAS 曲目挂在 `Song.nasItem` 可选字段上，复用全部播放 UI（播放
 可能失效），且大封面 `CoverImage` 叠 `matchedGeometryEffect` + `.id()` 时本地 `file://` 封面依赖的异步
 图片加载器偶发漏触发。本版让播放页取值与 mini 条 / 锁屏统一、并让 `CoverImage` 对本地封面**同步直读**，
 两处都带 `file://` 限定，在线歌曲封面逻辑不变。
+
+**v3.3.7 补齐另两种播放器风格的封面**：v3.3.6 只修了「经典封面」——`ReferencePlaybackView`
+（Apple Music）与 `RecordPlayerView`（唱片模式）是独立视图，各自计算 `displayCoverURL`，
+仍只取 `customCovers` / `song.coverURL`，而 NAS 曲目 `coverURL` 为 `nil`。本版把两个视图的取值链
+统一补上 `player.nasArtworkURL`，三种风格的大封面、歌词页小封面、模糊背景与唱片盘面一致显示；
+不触碰 NAS 播放层、歌词、曲库与 Server 端。
 
 歌词按用户选择的「**本地优先 + 在线兜底**」：`PlayerView` 与 `MiniPlayerView` 对 `nasItem`
 短路到 `NASLyricsProvider`（独立 `nas:` 缓存键）。对照 primuse 核对后确认

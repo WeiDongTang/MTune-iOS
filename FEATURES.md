@@ -1,6 +1,6 @@
 # MTune 功能清单
 
-> 基于开源项目（MIT）重构，最低运行系统 **iOS 16.0**；当前版本 **3.3.6（build 11）**。以下为当前工程实际具备的能力。
+> 基于开源项目（MIT）重构，最低运行系统 **iOS 16.0**；当前版本 **3.3.7（build 12）**。以下为当前工程实际具备的能力。
 
 ## 一、NAS 连接（群晖 / 飞牛 / 通用协议）
 
@@ -51,6 +51,11 @@
     偶发漏触发。修复为：`displayCoverURL` 统一取 `player.nasArtworkURL`（与 mini 条 / 锁屏一致），
     `CoverImage` 对 `file://` 封面改用 `cachedImage(for:)` **同步直读**；两处均带 `file://` 限定，
     在线歌曲封面逻辑不变。模糊背景与封面取色本就支持本地文件，无需改动。
+13. **三种播放器风格 NAS 封面统一（v3.3.7）**：`ReferencePlaybackView`（Apple Music）与
+    `RecordPlayerView`（唱片模式）是独立视图，此前各自只取 `customCovers` / `song.coverURL`，
+    拿不到仅由 `player.nasArtworkURL` 下发的 NAS 本地封面。现与经典封面统一为
+    `customCovers.url(for: song) ?? player.nasArtworkURL ?? song?.coverURL`，
+    大封面 / 歌词页小封面 / 模糊背景 / 唱片盘面一并生效；在线歌曲不受影响。
 
 ## 二、第三方音源
 

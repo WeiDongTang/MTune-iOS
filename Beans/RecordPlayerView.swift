@@ -74,7 +74,13 @@ struct RecordPlayerView: View {
     }
 
     private var displayCoverURL: URL? {
-        customCovers.url(for: song) ?? song?.coverURL
+        // v3.3.7：唱片模式是独立视图，原先只取 customCovers / song.coverURL；
+        // NAS 曲目没有 song.coverURL，需补上 PlayerManager 落地的本地封面，
+        // 与经典封面 / Apple Music / mini 条 / 锁屏保持一致。
+        // nasArtworkURL 切歌即清空，仅当前 NAS 曲目非 nil，在线歌曲行为不变。
+        customCovers.url(for: song)
+            ?? player.nasArtworkURL
+            ?? song?.coverURL
     }
 
     var body: some View {

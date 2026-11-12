@@ -90,7 +90,13 @@ struct ReferencePlaybackView: View {
     }
 
     private var displayCoverURL: URL? {
-        customCovers.url(for: song) ?? song?.coverURL
+        // v3.3.7：NAS 曲目的 song.coverURL 为空，封面由 PlayerManager 异步鉴权下载后
+        // 落到本地缓存并通过 nasArtworkURL 下发。Apple Music 风格是独立视图，之前
+        // 只取 customCovers / song.coverURL，导致大封面空白（经典封面无此问题）。
+        // nasArtworkURL 切歌即清空，仅当前 NAS 曲目非 nil，在线歌曲行为不变。
+        customCovers.url(for: song)
+            ?? player.nasArtworkURL
+            ?? song?.coverURL
     }
 
     private func displayCoverURL(for song: Song?) -> URL? {
