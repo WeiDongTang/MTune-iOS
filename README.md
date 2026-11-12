@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.3.5（build 10）**。
+> 当前版本 **3.3.6（build 11）**。
 
 MTune 面向「音乐主要存在自家 NAS 里」的用户：装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
 v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（设备注册、反馈、公告与汽水音乐解析），
@@ -36,7 +36,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.mtune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `MTune`（`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`） |
-| 当前版本 | **3.3.5（build 10）** |
+| 当前版本 | **3.3.6（build 11）** |
 
 ### 安装
 
@@ -115,8 +115,14 @@ NAS 曲目挂在 `Song.nasItem` 可选字段上，复用全部播放 UI（播放
 锁屏 `MPMediaItemArtwork` / 封面取色）都是裸 URL 加载，带不了 `_sid` / Cookie / `authx` 鉴权头。
 本版新增 `NASArtworkStore`：用带鉴权的 `coverRequest(for:)` 下载封面 → 转 JPEG 落
 `Caches/MTuneNASArtwork/<key>.jpg` → 只对外给 `file://` URL，由 `PlayerManager.nasArtworkURL`
-发布给播放页 / 锁屏 / mini 条 / 取色链路，**不改 `Song` 模型与通用图片组件**；服务端封面缺失时
+发布给播放页 / 锁屏 / mini 条 / 取色链路，**不改 `Song` 模型**；服务端封面缺失时
 群晖按 primuse 命名规则回退读同目录封面图。
+
+**v3.3.6 修复播放页大封面空白**：v3.3.5 后锁屏 / 通知栏 / mini 条 / 曲库列表都已正常显示 NAS 封面，
+唯独全屏播放页大封面空白。根因是播放页 `displayCoverURL` 取值多了 `nasItem` 门槛（队列持久化还原后
+可能失效），且大封面 `CoverImage` 叠 `matchedGeometryEffect` + `.id()` 时本地 `file://` 封面依赖的异步
+图片加载器偶发漏触发。本版让播放页取值与 mini 条 / 锁屏统一、并让 `CoverImage` 对本地封面**同步直读**，
+两处都带 `file://` 限定，在线歌曲封面逻辑不变。
 
 歌词按用户选择的「**本地优先 + 在线兜底**」：`PlayerView` 与 `MiniPlayerView` 对 `nasItem`
 短路到 `NASLyricsProvider`（独立 `nas:` 缓存键）。对照 primuse 核对后确认

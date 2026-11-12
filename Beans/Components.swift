@@ -1015,8 +1015,14 @@ struct CoverImage: View {
         // Keep already decoded covers visible while a recycled row rebinds its
         // loader. This avoids a skeleton/white frame when a cached detail page
         // is reopened or scrolled back into view.
+        // v3.3.6：本地 file:// 封面（NAS 封面经鉴权下载后落盘）同步直读，
+        // 不依赖 @StateObject 异步 loader 的 onAppear / onChange 时序——播放页大封面
+        // 叠加 matchedGeometryEffect + .id() 时视图易被复用而漏触发加载。
+        // 在线 URL 仍走 memoryImage，行为不变。
         let cachedImage = imageLoader.image(for: resolvedURL)
-            ?? BeansCoverImageStore.memoryImage(for: resolvedURL)
+            ?? (resolvedURL?.isFileURL == true
+                ? BeansCoverImageStore.cachedImage(for: resolvedURL)
+                : BeansCoverImageStore.memoryImage(for: resolvedURL))
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(Color.beansGlassFill)
             .frame(width: size * max(aspectRatio, 0.1), height: size)

@@ -1,6 +1,6 @@
 # MTune 功能清单
 
-> 基于开源项目（MIT）重构，最低运行系统 **iOS 16.0**；当前版本 **3.3.5（build 10）**。以下为当前工程实际具备的能力。
+> 基于开源项目（MIT）重构，最低运行系统 **iOS 16.0**；当前版本 **3.3.6（build 11）**。以下为当前工程实际具备的能力。
 
 ## 一、NAS 连接（群晖 / 飞牛 / 通用协议）
 
@@ -38,13 +38,19 @@
    旧板块排序由 `SectionOrderStore` 自动清理。「我的 → NAS 连接」设置入口保留。
 10. **播放页封面与歌词（v3.3.5）**：NAS 曲目在播放页 / 锁屏 / mini 条显示封面，封面取色同步生效。
     `NASArtworkStore` 用带鉴权的 `coverRequest(for:)` 下载封面后转 JPEG 落 `Caches/MTuneNASArtwork`，
-    对外只给 `file://` URL，`PlayerManager.nasArtworkURL` 发布给各播放界面 —— 因此**不改 `Song` 模型、
-    不改持久化、不改通用 `CoverImage`**；服务端封面缺失时，群晖按 primuse 命名规则回退读同目录封面图。
+    对外只给 `file://` URL，`PlayerManager.nasArtworkURL` 发布给各播放界面 —— **不改 `Song` 模型、
+    不改持久化**；服务端封面缺失时，群晖按 primuse 命名规则回退读同目录封面图。
 11. **NAS 歌词「本地优先 + 在线兜底」（v3.3.5）**：播放页与 mini 条歌词对 `nasItem` 短路到
     `NASLyricsProvider`（独立 `nas:` 缓存键）。群晖 Audio Station 无歌词 CGI，按 primuse 用
     `SYNO.FileStation.List` + `Download` 读同目录同名 `.lrc` / `.ttml` / `.vtt`；飞牛接原生 `/lyric/list`；
     OpenSubsonic 接 `getLyricsBySongId` → `getLyrics`；都缺才按「歌名+艺人」查在线歌词。
     `NASLyricNormalizer` 处理 UTF-8 / UTF-16 / GB18030 解码与 VTT / TTML → LRC 时间轴转换。
+12. **播放页大封面修复（v3.3.6）**：v3.3.5 后锁屏 / 通知栏 / mini 条 / 曲库列表的 NAS 封面均正常，
+    唯独全屏播放页大封面空白。根因：播放页 `displayCoverURL` 取值带 `nasItem` 门槛（持久化还原后可能失效），
+    且大封面 `CoverImage` 叠加 `matchedGeometryEffect` + `.id()` 时本地 `file://` 封面依赖的异步图片加载器
+    偶发漏触发。修复为：`displayCoverURL` 统一取 `player.nasArtworkURL`（与 mini 条 / 锁屏一致），
+    `CoverImage` 对 `file://` 封面改用 `cachedImage(for:)` **同步直读**；两处均带 `file://` 限定，
+    在线歌曲封面逻辑不变。模糊背景与封面取色本就支持本地文件，无需改动。
 
 ## 二、第三方音源
 

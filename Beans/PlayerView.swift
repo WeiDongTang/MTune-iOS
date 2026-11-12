@@ -65,8 +65,12 @@ struct PlayerView: View {
     }
 
     private var displayCoverURL: URL? {
+        // v3.3.6：NAS 封面与 mini 条 / 锁屏统一取 player.nasArtworkURL。
+        // 旧版的 song?.nasItem != nil 门槛在队列经持久化还原后可能失效，导致播放页
+        // 大封面拿不到已落地的本地封面（mini 条 / 锁屏因无门槛而正常）。
+        // nasArtworkURL 切歌即清空，仅 NAS 曲目非 nil，在线歌曲不受影响。
         customCovers.url(for: song)
-            ?? (song?.nasItem != nil ? player.nasArtworkURL : nil)
+            ?? player.nasArtworkURL
             ?? song?.coverURL
     }
     @AppStorage("beans.djVisual") private var djVisualEnabled = false

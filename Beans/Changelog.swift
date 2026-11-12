@@ -75,6 +75,19 @@ enum ChangelogStore {
 
     static let logs: [VersionLog] = [
         VersionLog(
+            id: "3.3.6",
+            version: "3.3.6",
+            title: "MTune",
+            features: [
+                "播放 NAS 歌曲时，播放页大封面与锁屏 / 通知栏 / 底部播放条一致显示封面"
+            ],
+            fixes: [
+                "修复 v3.3.5 遗留问题：锁屏、通知栏、底部播放条已有 NAS 封面，唯独播放页大封面空白",
+                "根因是播放页大封面取值多了一道 nasItem 门槛，且叠加视图复用时异步图片加载器偶发漏触发；现统一取值并让本地封面同步直读",
+                "改动仅作用于本地封面文件，在线歌曲封面显示逻辑不变"
+            ]
+        ),
+        VersionLog(
             id: "3.3.5",
             version: "3.3.5",
             title: "MTune",

@@ -1,5 +1,39 @@
 # MTune 更新日志
 
+## 3.3.6 (build 11)（2026-11-12）
+
+**纯修复版，只解决播放 NAS 歌曲时「播放页大封面空白」这一个问题。** 无新增功能、Server 端无需重新部署。
+
+### 现象与定位
+
+用户实测反馈：v3.3.5 之后，播放 NAS（群晖 Audio Station，音频内嵌封面）歌曲时，**锁屏 / 通知栏 / 底部 mini 播放条 / NAS 曲库列表都能正常显示封面，唯独全屏播放页的大封面空白**。
+
+这组现象恰好证明数据源完全正常：`cover.cgi` 已取到内嵌封面，`NASArtworkStore` 已把带鉴权的封面落成 `file://` 本地 JPEG，`PlayerManager.nasArtworkURL` 也有值——否则锁屏和 mini 条不可能显示。因此不需要补 sidecar 同目录图片，问题只在**播放页大封面这一条渲染路径**：
+
+| 位置 | 取值方式 | v3.3.5 结果 |
+|---|---|---|
+| 锁屏 / 通知栏 | 直接把 `nasArtworkURL` 塞进 `MPMediaItemArtwork` | 正常 |
+| 底部 mini 条 | `CoverImage(url: player.nasArtworkURL, song: …)` | 正常 |
+| **播放页大封面** | `displayCoverURL`（含 `song?.nasItem != nil` 三元门槛）→ `CoverImage`（未传 `song`）→ 内部 `resolvedURL` 再转换 → 依赖 `@StateObject` 异步 loader → 且叠加 `matchedGeometryEffect` + `.id()` | 空白 |
+
+两条具体原因：
+
+1. **取值路径不一致**：mini 条 / 锁屏直接取 `player.nasArtworkURL`，而 `PlayerView.displayCoverURL` 多了一个 `song?.nasItem != nil ? player.nasArtworkURL : nil` 门槛。队列经持久化还原（`restorePersistedPlaybackState` → `Song` Codable 往返）后 `nasItem` 可能丢失，门槛失效就会让大封面退回到 `song?.coverURL`（NAS 为 nil）而空白；无门槛的 mini 条/锁屏不受影响。
+2. **本地 `file://` 封面依赖异步 loader 时序**：`CoverImage` 对本地封面走 `BeansCoverImageLoader` 的 `onAppear` / `onChange` 触发 `loadCachedImage`；播放页大封面叠了 `matchedGeometryEffect` 与 `.id(song?.identityKey)`，视图复用时 `@StateObject` 可能漏触发加载，而 `memoryImage(for:)` 对 `file://` 恒返回 nil，于是停在占位图。
+
+### 修复（两处，均带 `file://` 限定，在线封面零影响）
+
+- `Beans/PlayerView.swift` — `displayCoverURL` 去掉 `nasItem` 三元门槛，改为 `customCovers.url(for: song) ?? player.nasArtworkURL ?? song?.coverURL`，与 mini 条 / 锁屏取值统一。`nasArtworkURL` 切歌即清空、仅 NAS 曲目非 nil，在线歌曲行为不变。
+- `Beans/Components.swift` — `CoverImage` 对 `resolvedURL?.isFileURL == true` 改用 `BeansCoverImageStore.cachedImage(for:)` **同步直读**（该方法本就是为首次 body 求值避免骨架闪烁而设计，内部对 `file://` 走 `CustomCoverMedia.previewImage` → `UIImage(contentsOfFile:)`），不再依赖 `@StateObject` 异步 loader 的 `onAppear`/`onChange` 时序。在线 URL 仍走 `memoryImage(for:)`，行为不变。
+
+模糊背景 `CoverBlurBackground`（`file://` 走 `previewImage`）与封面取色 `extractCoverPalette`（`url.isFileURL` 分支）已原生支持本地文件，无需改动；`VinylTurntableView` / `VinylRecordView` 内部同样复用 `CoverImage`，一并生效。
+
+### 兼容与验证边界
+
+- 继续 iOS 16 最低、产物仍为未签名 `.ipa`；本机无 Xcode/swiftc，真实编译由 GitHub Actions 验证。
+- 本次仅改播放页封面取值与本地封面渲染两条路径，不触碰 NAS 播放层、歌词、入口、后端与 `Song` 模型 / 持久化。
+- 真机需重装新 IPA 后确认：群晖 / 飞牛 / OpenSubsonic 各点一首，播放页大封面与锁屏、mini 条一致出现；切换歌词页（触发 `matchedGeometryEffect` 过渡）后大封面仍稳定显示。
+
 ## 3.3.5 (build 10)（2026-11-12）
 
 > 本轮补齐 **NAS 歌曲在播放界面的封面与歌词**，只动播放页呈现层与 NAS 媒体资源读取，
