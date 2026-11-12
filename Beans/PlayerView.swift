@@ -5280,6 +5280,7 @@ struct PlayerView: View {
         func apply(_ parsed: [LyricLine]) {
             guard self.song?.identityKey == identity, !parsed.isEmpty else { return }
             self.lyrics = parsed
+            LyricOutputCenter.shared.setLyrics(parsed, songKey: identity, songTitle: song.name)
         }
 
         let cacheKey: String
@@ -5365,7 +5366,10 @@ struct PlayerView: View {
         let cacheKey = "nas:" + item.key
         if let cached = LyricsCache.shared.value(for: cacheKey) {
             let parsed = LyricParser.parse(cached.lyric)
-            if self.song?.identityKey == identity, !parsed.isEmpty { self.lyrics = parsed }
+            if self.song?.identityKey == identity, !parsed.isEmpty {
+                self.lyrics = parsed
+                LyricOutputCenter.shared.setLyrics(parsed, songKey: identity, songTitle: song.name)
+            }
         }
         guard let raw = await NASLyricsProvider.shared.lyrics(for: item), !raw.isEmpty else {
             return
@@ -5373,6 +5377,7 @@ struct PlayerView: View {
         let parsed = LyricParser.parse(raw)
         guard self.song?.identityKey == identity, !parsed.isEmpty else { return }
         self.lyrics = parsed
+        LyricOutputCenter.shared.setLyrics(parsed, songKey: identity, songTitle: song.name)
         LyricsCache.shared.save(lyric: raw, translation: nil, for: cacheKey)
     }
 

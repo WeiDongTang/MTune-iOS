@@ -78,6 +78,9 @@ struct NASView: View {
                     try? await Task.sleep(nanoseconds: 30_000_000)
                     waited += 1
                 }
+                // v3.3.8：通道探测与整库扫描解耦，无条件执行（幂等 + 连接指纹去重）。
+                // 缓存命中时也能立刻给出真实通道，不再需要手动点顶部刷新图标。
+                await nas.probeChannelIfNeeded()
                 if nas.connection.isValid && nas.items.isEmpty {
                     await nas.connect()
                 }

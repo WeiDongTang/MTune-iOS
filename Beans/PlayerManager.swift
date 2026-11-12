@@ -313,6 +313,10 @@ final class PlayerManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        // v3.3.8：车载歌词行变化时重发 Now Playing（把当前行写进标题字段）。
+        LyricOutputCenter.shared.onCarLineChanged = { [weak self] in
+            self?.updateNowPlaying()
+        }
         softwareVolume = min(max(defaults.object(forKey: softwareVolumeKey) as? Double ?? 1.0, 0), 1)
         // Ensure a stale auxiliary-audio category cannot carry a previous mix
         // preference into the first playback after relaunch.
@@ -803,6 +807,8 @@ final class PlayerManager: NSObject, ObservableObject {
         nasStreamLoader = nil
         // v3.3.5：切歌即清空上一首 NAS 封面，避免新歌先显示旧图。
         nasArtworkURL = nil
+        // v3.3.8：切歌清理上一首的锁屏通知 / 车载歌词，避免新歌先显示旧歌词。
+        LyricOutputCenter.shared.clear()
         audioRecoveryWorkItem?.cancel()
         audioRecoveryWorkItem = nil
         stopAudioSessionWatchdog()
@@ -1615,6 +1621,8 @@ final class PlayerManager: NSObject, ObservableObject {
             if time.seconds.isFinite {
                 self.recordListeningProgress(at: time.seconds, player: player)
                 self.lyricProgress = time.seconds
+                LyricOutputCenter.shared.update(progress: time.seconds,
+                                                songKey: self.currentSong?.identityKey)
                 if abs(time.seconds - self.lastPublishedProgress) >= 0.18 {
                     self.lastPublishedProgress = time.seconds
                     self.progress = time.seconds
@@ -2716,8 +2724,10 @@ final class PlayerManager: NSObject, ObservableObject {
         }
         guard let song = currentSong else { return }
         let sameSong = nowPlayingSongKey == song.identityKey
+        // v3.3.8：车载歌词档把当前歌词行写进标题字段，供读取 AVRCP 元数据的车机显示；
+        // 关闭 / 通知档下 carLyricLine 恒为 nil，锁屏仍显示真实歌名。
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: song.name,
+            MPMediaItemPropertyTitle: LyricOutputCenter.shared.carLyricLine ?? song.name,
             MPMediaItemPropertyArtist: song.artists,
             MPMediaItemPropertyAlbumTitle: song.album,
             MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),

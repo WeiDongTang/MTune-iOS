@@ -59,6 +59,10 @@ final class NASService: ObservableObject {
     /// v3.3.1：列库诊断（只读展示，绝不含凭据）
     @Published private(set) var diagnostics = NASDiagnostics()
 
+    /// v3.3.8：通道探测与整库扫描解耦后的连接指纹与在途去重。
+    private var probedFingerprint: String?
+    private var probeTask: Task<Void, Never>?
+
     // 三个后端客户端，按服务类型 / 曲目类型分发
     private var synologyClient: NASClient
     private var feiniuClient: FeiNiuClient
@@ -91,7 +95,7 @@ final class NASService: ObservableObject {
         synologyClient.update(config: c)
         feiniuClient.update(config: c)
         subsonicClient.update(config: c)
-        activeChannel = .unknown
+        invalidateChannelProbe()
         isConnected = false
     }
 
@@ -117,7 +121,7 @@ final class NASService: ObservableObject {
         feiniuClient.update(config: c)
         subsonicClient.update(config: c)
         items = []
-        activeChannel = .unknown
+        invalidateChannelProbe()
         isConnected = false
         try? FileManager.default.removeItem(at: cacheURL)
     }
@@ -125,6 +129,65 @@ final class NASService: ObservableObject {
     var hasPassword: Bool { NASKeychain.read()?.isEmpty == false }
 
     // MARK: - 连接 / 列库
+
+    // MARK: - 通道探测（v3.3.8，与整库扫描解耦）
+
+    /// 连接配置指纹（不含密码；密码在 Keychain，变更时由 save() 显式使探测失效）。
+    private var connectionFingerprint: String {
+        guard let data = try? JSONEncoder().encode(connection),
+              let text = String(data: data, encoding: .utf8) else {
+            return "\(connection.provider)|\(connection.host)|\(connection.account)"
+        }
+        return text
+    }
+
+    /// 配置变更 / 切换通道后让探测结果失效，下次进曲库页会重新探测。
+    private func invalidateChannelProbe() {
+        probedFingerprint = nil
+        probeTask?.cancel()
+        probeTask = nil
+        activeChannel = .unknown
+        channelNote = "尚未连接 NAS，或未执行通道探测。"
+    }
+
+    /// 幂等的轻量通道探测：按连接指纹缓存结果、在途去重，只判定通道不拉全库。
+    /// 进入曲库页即可无条件调用，缓存命中时也会立刻给出真实通道。
+    func probeChannelIfNeeded() async {
+        guard connection.isValid, hasPassword else { return }
+        let fingerprint = connectionFingerprint
+        if probedFingerprint == fingerprint, activeChannel != .unknown { return }
+        if let existing = probeTask {
+            await existing.value
+            return
+        }
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.performChannelProbe(fingerprint: fingerprint)
+        }
+        probeTask = task
+        await task.value
+        // Task 是 struct，不能用 === 比较；并发的其他调用只在 existing.value 后返回，不会清掉它。
+        probeTask = nil
+    }
+
+    private func performChannelProbe(fingerprint: String) async {
+        switch connection.provider {
+        case .synology:
+            let ch = await synologyClient.resolveChannel()
+            activeChannel = ch
+            channelNote = synologyClient.channelNote
+        case .feiniu:
+            // 飞牛原生音乐没有多通道选择，通道类型由服务类型决定，无需额外网络请求。
+            activeChannel = .feiniu
+            channelNote = "飞牛原生音乐：/track/list 分页列库、/lyric/list 歌词。"
+        case .subsonic:
+            activeChannel = .subsonic
+            channelNote = "OpenSubsonic / Subsonic 通用协议列库。"
+        }
+        probedFingerprint = fingerprint
+        diagnostics.channel = activeChannel.rawValue
+        diagnostics.channelNote = channelNote
+    }
 
     /// 按服务类型连接 + 拉取全库。任一步失败都会给出明确中文原因并保留旧曲库。
     func connect(forceRefresh: Bool = false) async {
@@ -149,10 +212,14 @@ final class NASService: ObservableObject {
             let library: [NASItem]
             switch connection.provider {
             case .synology:
-                let ch = await synologyClient.resolveChannel()
-                activeChannel = ch
-                channelNote = synologyClient.channelNote
-                if ch == .unavailable {
+                // v3.3.8：复用 probeChannelIfNeeded() 的结果；仅 forceRefresh 时强制重探，
+                // 修掉此前 forceRefresh 参数完全没被使用的死参数。
+                if forceRefresh || activeChannel == .unknown {
+                    let ch = await synologyClient.resolveChannel()
+                    activeChannel = ch
+                    channelNote = synologyClient.channelNote
+                }
+                if activeChannel == .unavailable {
                     throw NASError.audioStationUnavailable(channelNote)
                 }
                 library = try await synologyClient.fetchLibrary()
@@ -167,6 +234,7 @@ final class NASService: ObservableObject {
             }
             items = library
             isConnected = true
+            probedFingerprint = connectionFingerprint
             persistCache()
             finishScanDiagnostics(started: started, count: library.count,
                                   error: nil, source: "实时扫描")
@@ -232,6 +300,7 @@ final class NASService: ObservableObject {
         connection = c
         c.save()
         synologyClient.update(config: c)
+        invalidateChannelProbe()
         await connect(forceRefresh: true)
     }
 

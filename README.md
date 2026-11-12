@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.3.7（build 12）**。
+> 当前版本 **3.3.8（build 13）**。
 
 MTune 面向「音乐主要存在自家 NAS 里」的用户：装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
 v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（设备注册、反馈、公告与汽水音乐解析），
@@ -36,7 +36,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.mtune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `MTune`（`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`） |
-| 当前版本 | **3.3.7（build 12）** |
+| 当前版本 | **3.3.8（build 13）** |
 
 ### 安装
 
@@ -44,7 +44,8 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 2. 用 AltStore / Sideloadly / 爱思助手等工具，用你自己的 Apple ID **签名**后安装到 iPhone / iPad；
 3. 首次连接局域网 NAS 时，按系统提示允许「本地网络」权限。
 
-> 每次构建把未签名 IPA **直发 GitHub Releases**（固定 tag `mtune-unsigned-latest`，`--clobber` 覆盖最新），
+> 每次构建把未签名 IPA **直发 GitHub Releases**；v3.3.8 起为**双轨**：固定 tag `mtune-unsigned-latest`
+> 始终指向最新版，同时每次构建新建不可变的版本存档 `v<版本>-build<build>`，**历史版本不再被覆盖或删除**。
 > **不额外打 zip 压缩包**、也无需再从 Actions artifact 下载；`xcodebuild.log` 仍作为构建日志 artifact 保留。
 > IPA 未签名，无法直接安装；这是 Sideload 分发方式，与 App Store 无关。
 
@@ -130,6 +131,12 @@ NAS 曲目挂在 `Song.nasItem` 可选字段上，复用全部播放 UI（播放
 统一补上 `player.nasArtworkURL`，三种风格的大封面、歌词页小封面、模糊背景与唱片盘面一致显示；
 不触碰 NAS 播放层、歌词、曲库与 Server 端。
 
+**v3.3.8 三项**：① CI 改双轨发布，固定 `mtune-unsigned-latest` 仍指向最新版，每次构建另建不可变存档
+`v3.3.8-build13`，历史版本不再被覆盖；② 新增「锁屏 / 车载歌词」四档（关闭 / 锁屏通知 / 车载 / 两者），
+因 iOS 系统锁屏不开放逐字歌词、Now Playing 也不支持歌词字段，用可覆盖的本地通知与车机 AVRCP 标题字段替代，
+最低系统仍 iOS 16、不含灵动岛；③ NAS 曲库首次打开即自动执行轻量通道探测（与整库扫描解耦、按连接指纹去重），
+不必再手动点刷新图标。
+
 歌词按用户选择的「**本地优先 + 在线兜底**」：`PlayerView` 与 `MiniPlayerView` 对 `nasItem`
 短路到 `NASLyricsProvider`（独立 `nas:` 缓存键）。对照 primuse 核对后确认
 **群晖 Audio Station 没有歌词 CGI**，因此群晖用 `SYNO.FileStation.List` + `Download` 读同目录同名
@@ -199,9 +206,9 @@ zip -qry MTune-unsigned.ipa Payload
 ```
 
 CI 通过 `.github/workflows/build-unsigned-ipa.yml` 自动完成以上步骤，校验
-`MinimumOSVersion=16.0` 与未签名 payload 后，直接把 `MTune-unsigned.ipa` 发布到 GitHub Releases
-（固定 tag `mtune-unsigned-latest`、`--clobber` 覆盖最新），不再上传 IPA artifact、也不额外打 zip；
-`xcodebuild.log` 仍作为 artifact 保留（工作流 `permissions: contents: write`）。
+`MinimumOSVersion=16.0` 与未签名 payload 后，把 `MTune-unsigned.ipa` 发布到 GitHub Releases：
+固定 tag `mtune-unsigned-latest` 更新为最新版，另新建不可变存档 tag `v<版本>-build<build>`（已存在则跳过，不覆盖历史），
+不再上传 IPA artifact、也不额外打 zip；`xcodebuild.log` 仍作为 artifact 保留（工作流 `permissions: contents: write`）。
 
 ---
 

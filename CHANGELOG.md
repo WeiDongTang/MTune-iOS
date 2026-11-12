@@ -1,5 +1,70 @@
 # MTune 更新日志
 
+## 3.3.8 (build 13)（2026-11-12）
+
+**本版三件事**：CI 改为双轨发布（历史版本不再被覆盖）、新增锁屏 / 车载歌词四档输出、NAS 曲库首次打开自动执行通道探测。最低系统仍 iOS 16.0，未新增 Widget Extension，Server 端无需重新部署。
+
+### 一、CI 双轨发布：历史版本不再被覆盖
+
+用户确认「固定 Release `mtune-unsigned-latest` 保留，但不要再替换之前发行的版本」。旧工作流每次构建都 `gh release upload ... --clobber` 并用 `gh release edit` 改写标题/说明，同名 IPA 被替换，历史版本无法找回。
+
+改为两条轨道（`.github/workflows/build-unsigned-ipa.yml`）：
+
+| 轨道 | tag | 行为 |
+|---|---|---|
+| 固定入口 | `mtune-unsigned-latest` | 仍 `--clobber` 更新为最新版，明确只作「最新」镜像，不承担历史归档 |
+| 版本存档 | `v<版本>-build<build>`（如 `v3.3.8-build13`） | 每次构建新建**不可变** Release，asset `MTune-unsigned-v<版本>-build<build>.ipa`；tag 已存在则跳过，**绝不 --clobber 覆盖** |
+
+存档 Release 的说明里写明版本 / commit / run / SHA-256。`UpdateChecker` 的 GitHub 更新检查早已停用、不发网络请求，改发布方式不影响 App 内更新。
+
+### 二、锁屏 / 车载歌词四档输出
+
+用户希望 App 内的歌词能输出到锁屏与蓝牙 / 车机。先核对 Apple 官方能力边界：
+
+- `MPNowPlayingInfoCenter.nowPlayingInfo` 支持的 `MPMediaItem` 属性子集里**没有歌词字段**（设置 `MPMediaItemPropertyLyrics` 无效）；
+- iOS 系统锁屏「正在播放」界面**不向第三方开放逐字歌词渲染**（Apple Music 用私有接口）；
+- 蓝牙 / 车机只能拿到标题、艺人等 AVRCP 元数据。
+
+因此提供四档「锁屏 / 车载歌词」设置（「我的 → 播放设置」），按场景切换：
+
+| 档位 | 行为 |
+|---|---|
+| 关闭 | 现状 |
+| 锁屏通知歌词 | 一条**可覆盖**的本地通知逐行显示当前歌词，不堆叠通知列表；需通知权限，App 在前台时系统默认不展示、锁屏才显示 |
+| 车载歌词 | 把当前歌词行写进 Now Playing 的标题字段，供读取 AVRCP 元数据的车机显示；**副作用：锁屏 / 控制中心歌名变成歌词** |
+| 通知 + 车载 | 两者同时开 |
+
+实现要点：
+
+- 新增 `Beans/LyricOutputCenter.swift`：`LyricOutputMode` 四档 + 共享歌词中心。歌词原本只在 `PlayerView` / `MiniPlayerView` 的 `@State` 里，本版把解析结果写入共享中心，由 `PlayerManager` 的 0.2s 时间观察器按播放进度逐行驱动；**仅当前歌词行文本变化时才输出**，不刷通知。
+- `PlayerManager.updateNowPlaying()` 在车载档把 `carLyricLine` 写进 `MPMediaItemPropertyTitle`；关闭 / 通知档恒为原始歌名。通过回调重发 Now Playing，不持有 PlayerManager。
+- 切歌 / 关闭档时清理通知与车载歌词行；切档时申请通知权限并重算当前行。
+- **iOS 16 最低不变**：本地通知全版本可用；灵动岛（Live Activity）需新增 Widget Extension 且最低系统要抬到 16.1，按用户选择本轮**不纳入**。
+
+### 三、NAS 曲库首次打开自动执行通道探测
+
+现象：首次打开 NAS 曲库必须手动点顶部刷新图标，「连接诊断」才会显示当前通道。根因是 `NASView.task` 只在 `nas.items.isEmpty` 时才 `connect()`，而 `resolveChannel()` 只在 `connect()` 内部执行；后台缓存恢复成功后 `items` 非空 → 整条探测被跳过，诊断面板一直停在「尚未连接 NAS，或未执行通道探测」。
+
+比「进页面就整库重扫」更稳的做法是**把通道探测与整库扫描解耦**：
+
+- `NASService` 新增 `probeChannelIfNeeded()`：按连接指纹缓存结果 + 在途 Task 去重，只跑轻量探测（群晖 `resolveChannel()` = `SYNO.API.Info` + 登录 + `song.cgi limit=1`；飞牛 / OpenSubsonic 无多通道选择，直接标注通道类型），**不拉全库**；
+- `NASView.task` 无条件调用它（不等缓存、不看 `items` 是否为空），首屏立即给出真实通道；只有 `items.isEmpty` 才继续 `connect()` 拉全库；
+- `save()` / `clear()` / `changeChannel()` 调用 `invalidateChannelProbe()` 让指纹失效并重探；
+- 顺手修掉 `connect(forceRefresh:)` 里 `forceRefresh` 参数**完全没被使用**的死参数：现在刷新按钮会强制重探 + 重扫，普通 `connect()` 复用已探测结果。
+
+### 范围与兼容性
+
+- 本轮不动 NAS 播放层、歌词数据源、曲库入口、后端、`Song` 模型 / 持久化；歌词只新增「输出」链路，App 内歌词显示逻辑不变。
+- 灵动岛未纳入、最低系统仍 iOS 16.0、`IPHONEOS_DEPLOYMENT_TARGET: "16.0"` 不变；产物仍是未签名 `.ipa`。
+- 锁屏通知歌词需用户在系统设置允许通知；车载歌词档会替换锁屏显示的歌名，属已知且已确认的取舍。
+- 8 份版本文档同步到 3.3.8 (build 13)；App 内更新日志新增 3.3.8 条目。
+
+### 验证边界
+
+- 本机无 Xcode / swiftc，真实编译由 GitHub Actions 验证；静态校验覆盖新符号、改动点、改动文件括号平衡与 workflow YAML 解析。
+- 真机需重装新 IPA 后确认：① Releases 页面同时存在 `mtune-unsigned-latest` 与 `v3.3.8-build13` 存档，旧存档未被删；② 播放带歌词的歌曲，四档依次切换，锁屏通知 / 车机标题按预期输出，关闭档恢复真实歌名；③ 首次打开 NAS 曲库不点刷新，「连接诊断」即显示真实通道。
+- 蓝牙 / 车机歌词的最终显示效果取决于设备是否读取 AVRCP 元数据，iOS 侧无逐字歌词通道，此项属平台限制而非 App 缺陷。
+
 ## 3.3.7 (build 12)（2026-11-12）
 
 **纯修复版：补齐 NAS 歌曲在「Apple Music」「唱片模式」两种播放器风格下的大封面。** 无新增功能、Server 端无需重新部署。

@@ -75,6 +75,21 @@ enum ChangelogStore {
 
     static let logs: [VersionLog] = [
         VersionLog(
+            id: "3.3.8",
+            version: "3.3.8",
+            title: "MTune",
+            features: [
+                "CI 双轨发布：固定最新版入口之外，每次构建另存不可变版本存档，历史发行版不再被覆盖",
+                "新增锁屏 / 车载歌词四档：关闭 / 锁屏通知歌词 / 车载歌词 / 通知+车载，可在播放设置里切换",
+                "NAS 曲库首次打开自动执行轻量通道探测，连接诊断立即显示真实通道，无需手动点刷新"
+            ],
+            fixes: [
+                "修复每次构建用 --clobber 覆盖 mtune-unsigned-latest 里的 IPA，导致历史发行版无法找回",
+                "修复 App 内有歌词但锁屏 / 蓝牙设备没有歌词输出：歌词提升到共享层并按播放进度逐行驱动（iOS 系统不开放逐字歌词，用通知 / 车机元数据替代）",
+                "修复首次打开 NAS 曲库需手动点刷新才执行通道探测；顺带修掉 connect(forceRefresh:) 参数未生效的死参数"
+            ]
+        ),
+        VersionLog(
             id: "3.3.7",
             version: "3.3.7",
             title: "MTune",

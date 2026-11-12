@@ -190,7 +190,9 @@ struct MiniPlayerView: View {
         }
         guard !Task.isCancelled, let raw else { return }
         guard player.currentSong?.identityKey == identity else { return }
-        miniLyrics = LyricParser.parse(raw)
+        let parsed = LyricParser.parse(raw)
+        miniLyrics = parsed
+        LyricOutputCenter.shared.setLyrics(parsed, songKey: identity, songTitle: song.name)
     }
 }
 

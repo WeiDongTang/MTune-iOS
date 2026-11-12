@@ -1,6 +1,6 @@
 # MTune 功能清单
 
-> 基于开源项目（MIT）重构，最低运行系统 **iOS 16.0**；当前版本 **3.3.7（build 12）**。以下为当前工程实际具备的能力。
+> 基于开源项目（MIT）重构，最低运行系统 **iOS 16.0**；当前版本 **3.3.8（build 13）**。以下为当前工程实际具备的能力。
 
 ## 一、NAS 连接（群晖 / 飞牛 / 通用协议）
 
@@ -57,6 +57,16 @@
     `customCovers.url(for: song) ?? player.nasArtworkURL ?? song?.coverURL`，
     大封面 / 歌词页小封面 / 模糊背景 / 唱片盘面一并生效；在线歌曲不受影响。
 
+14. **锁屏 / 车载歌词四档输出（v3.3.8）**：iOS 系统锁屏不开放逐字歌词、Now Playing 字典也不支持歌词字段，
+    故在「我的 → 播放设置」提供四档：关闭 / 锁屏通知歌词（单条可覆盖通知逐行显示）/ 车载歌词
+    （当前行写入 Now Playing 标题供 AVRCP 车机读取）/ 通知+车载。新增 `LyricOutputCenter` 把歌词从播放页
+    View 提升到共享层，由时间观察器逐行驱动，仅行变化才输出。最低系统仍 iOS 16，不含灵动岛（需 Widget Extension + iOS 16.1）。
+15. **NAS 曲库自动通道探测（v3.3.8）**：`NASService.probeChannelIfNeeded()` 按连接指纹缓存 + 在途去重，
+    只跑轻量探测不拉全库；进入曲库页无条件执行，缓存命中也能立刻显示真实通道，不必再手动点刷新；
+    `forceRefresh` 死参数同步修复。
+16. **CI 双轨发布（v3.3.8）**：固定入口 `mtune-unsigned-latest` + 不可变版本存档 `v<版本>-build<build>`，
+    历史 IPA 不再被 `--clobber` 覆盖删除。
+
 ## 二、第三方音源
 
 6. LX Music 自定义音源脚本：JSC 运行时实现官方 `musicUrl` 协议，支持防盗链头透传。
@@ -111,7 +121,7 @@
 
 - NAS 入口：**「歌单」→「NAS 曲库」**（v3.3.1 起，看歌 / 播歌 / 连接诊断）与**「我的」→「NAS 连接」**（纯设置）。v3.3 依 primuse 真实协议修复群晖 402 与飞牛鉴权；云盘类 / SMB·FTP·SFTP·NFS 等因需 OAuth 或原生库，在「不破坏现有功能」前提下未集成，不提供空壳入口，以 `Beans/NAS/` 源码为准。
 - 设置搜索框固定在「我的」标题正下方；「问题反馈」v3.3 起提交到自建后端 `/beans/feedback`，后端离线时给中性提示、不影响使用。
-- 未签名 IPA 直发 GitHub Releases（固定 tag `mtune-unsigned-latest`，`--clobber` 覆盖），不额外打 zip。
+- 未签名 IPA 双轨发布到 GitHub Releases：固定 tag `mtune-unsigned-latest` 指向最新版，另按 `v<版本>-build<build>` 建立不可变历史存档（v3.3.8 起不再覆盖已发行版本），不额外打 zip。
 - 高版本视觉效果（液态玻璃）通过 `if #available(iOS 26, *)` 在支持的设备上启用，**iOS 16 自动回退到传统材质**。
 - 编译需 iOS 26 SDK（用于解析 `GlassEffectContainer` 等符号），这与「运行最低 iOS 16」并不矛盾：SDK 版本决定编译期可见符号，部署目标决定可安装的最低系统。
 - 原项目运营功能（交流群、赞助、彩蛋、远程云控、检查更新）已全部移除；v3.3 起接入可选的自建后端（`/beans/*` 与 `/qishui/*`），后端不可用完全无感。

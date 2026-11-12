@@ -1567,6 +1567,7 @@ struct SettingsView: View {
     @AppStorage("beans.showSongVIPBadge") private var showSongVIPBadge = true
     @AppStorage("beans.audio.mixothers.v1") private var mixesWithOthers = false
     @AppStorage("beans.nowPlaying.enabled.v1") private var nowPlayingEnabled = true
+    @AppStorage(LyricOutputCenter.modeKey) private var lyricOutputModeRaw = LyricOutputMode.off.rawValue
     @AppStorage("beans.audioQuality") private var playbackAudioQualityRaw = BeansAudioQuality.hires.rawValue
     @AppStorage(PlayerManager.autoCrossPlatformFallbackKey) private var autoCrossPlatformFallback = true
     @AppStorage(PlayerManager.playbackSourcePreferenceKey) private var playbackSourcePreferenceRaw = PlaybackSourcePreference.automatic.rawValue
@@ -3716,6 +3717,50 @@ struct SettingsView: View {
         .buttonStyle(GlassPressButtonStyle(scale: 0.98))
     }
 
+    /// v3.3.8：锁屏 / 车载歌词输出档位（iOS 系统锁屏不开放逐字歌词，用通知 / 车机元数据替代）。
+    private var lyricOutputSettings: some View {
+        let mode = LyricOutputMode(rawValue: lyricOutputModeRaw) ?? .off
+        let stack = VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: "text.bubble.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.beansAmber)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(beansLocalized("锁屏 / 车载歌词", "Lock Screen / Car lyrics"))
+                        .font(BeansFont.appFont(15))
+                        .foregroundStyle(Color.beansLabel)
+                    Text(beansLocalized("iOS 锁屏不开放逐字歌词，用通知或车机元数据替代", "iOS does not expose line-by-line lyrics on the Lock Screen; uses a notification or car metadata instead"))
+                        .font(BeansFont.appFont(11))
+                        .foregroundStyle(Color.beansComment)
+                }
+            }
+            Picker(beansLocalized("输出模式", "Output mode"), selection: $lyricOutputModeRaw) {
+                ForEach(LyricOutputMode.allCases) { item in
+                    Text(item.title).tag(item.rawValue)
+                }
+            }
+            .pickerStyle(.menu)
+            Text(mode.detail)
+                .font(BeansFont.appFont(11))
+                .foregroundStyle(Color.beansComment)
+                .fixedSize(horizontal: false, vertical: true)
+            if mode.usesNotification {
+                Text(beansLocalized("需在系统设置里允许通知；App 在前台时不弹通知，锁屏才会显示。", "Allow notifications in Settings; the notification stays silent while the app is in the foreground and appears on the Lock Screen."))
+                    .font(BeansFont.appFont(11))
+                    .foregroundStyle(Color.beansComment)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+            .onChange(of: lyricOutputModeRaw) { _ in
+                LyricOutputCenter.shared.applyModeChange()
+            }
+            .onAppear {
+                LyricOutputCenter.shared.requestNotificationAuthorizationIfNeeded()
+            }
+        return stack
+    }
+
     private var playbackSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
@@ -3784,6 +3829,10 @@ struct SettingsView: View {
                 .onChange(of: nowPlayingEnabled) { value in
                     player.setNowPlayingEnabled(value)
                 }
+
+                Divider().overlay(Color.beansComment.opacity(0.15))
+
+                lyricOutputSettings
 
                 Divider().overlay(Color.beansComment.opacity(0.15))
 
