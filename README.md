@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.3.4（build 9）**。
+> 当前版本 **3.3.5（build 10）**。
 
 MTune 面向「音乐主要存在自家 NAS 里」的用户：装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
 v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（设备注册、反馈、公告与汽水音乐解析），
@@ -15,7 +15,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 
 | 能力 | 说明 |
 |---|---|
-| **多 NAS 服务** | 群晖 DSM、飞牛 NAS 原生音乐、OpenSubsonic / Subsonic 通用协议（含飞牛「音桥」、Navidrome、Airsonic 等），在「我的 → NAS 连接」里切换；**v3.3.4 起主页 / 精选 / 歌单三页长按标题的平台菜单里都有「NAS 曲库」入口**（未配置常显并引导连接），打开后是完整曲库页：「文件夹 / 全部歌曲」分段、按 NAS 目录逐级浏览、封面与完整元数据、连接诊断；v3.3 依 primuse 真实协议修复群晖 402 与飞牛鉴权，v3.3.3 播放层按 primuse 彻底重做（详见「NAS 连接」章节与源码 `Beans/NAS/`） |
+| **多 NAS 服务** | 群晖 DSM、飞牛 NAS 原生音乐、OpenSubsonic / Subsonic 通用协议（含飞牛「音桥」、Navidrome、Airsonic 等），在「我的 → NAS 连接」里切换；**v3.3.4 起主页 / 精选 / 歌单三页长按标题的平台菜单里都有「NAS 曲库」入口**（未配置常显并引导连接），打开后是完整曲库页：「文件夹 / 全部歌曲」分段、按 NAS 目录逐级浏览、封面与完整元数据、连接诊断；**v3.3.5 起播放页 / 锁屏 / mini 条也能显示 NAS 封面，歌词按「本地 sidecar 优先 + 在线兜底」**；v3.3 依 primuse 真实协议修复群晖 402 与飞牛鉴权，v3.3.3 播放层按 primuse 彻底重做（详见「NAS 连接」章节与源码 `Beans/NAS/`） |
 | **群晖三通道** | Audio Station（曲库/封面/歌词更全）/ WebDAV + File Station（官方 API 最稳）/ 自动探测降级；DSM 私有接口报错时自动回退 |
 | **成熟通用协议** | OpenSubsonic 用标准 `u/t/s/v/c/f` 认证（MD5 token，可选明文），`ping / search3 / getArtists / getAlbum / stream / getCoverArt` 全覆盖 |
 | **第三方音源** | LX Music 自定义音源脚本（仅换链）+ 可配置在线搜索 Provider；支持自定义源管理与音质选择 |
@@ -36,7 +36,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.mtune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `MTune`（`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`） |
-| 当前版本 | **3.3.4（build 9）** |
+| 当前版本 | **3.3.5（build 10）** |
 
 ### 安装
 
@@ -109,6 +109,23 @@ NAS 曲目挂在 `Song.nasItem` 可选字段上，复用全部播放 UI（播放
 封装。同时全面禁用 NAS 曲目的跨平台兜底——NAS 是本地 / 局域网资源，没有「换平台」语义，
 `AVPlayerItem` 失败时不再误弹「当前平台无法播放，正在查找其他平台同一歌曲」去在线平台搜同名歌，
 而是直接给出真实失败原因并提示检查「连接诊断」。
+
+**v3.3.5 补齐播放页封面与歌词**：此前 `asSong()` 的封面是 `nil`，且 NAS 曲目借用 `.netease`
+导致 `loadLyrics()` 拿合成 ID 去网易云查歌词必然为空；更根本的是通用图片链路（`CoverImage` /
+锁屏 `MPMediaItemArtwork` / 封面取色）都是裸 URL 加载，带不了 `_sid` / Cookie / `authx` 鉴权头。
+本版新增 `NASArtworkStore`：用带鉴权的 `coverRequest(for:)` 下载封面 → 转 JPEG 落
+`Caches/MTuneNASArtwork/<key>.jpg` → 只对外给 `file://` URL，由 `PlayerManager.nasArtworkURL`
+发布给播放页 / 锁屏 / mini 条 / 取色链路，**不改 `Song` 模型与通用图片组件**；服务端封面缺失时
+群晖按 primuse 命名规则回退读同目录封面图。
+
+歌词按用户选择的「**本地优先 + 在线兜底**」：`PlayerView` 与 `MiniPlayerView` 对 `nasItem`
+短路到 `NASLyricsProvider`（独立 `nas:` 缓存键）。对照 primuse 核对后确认
+**群晖 Audio Station 没有歌词 CGI**，因此群晖用 `SYNO.FileStation.List` + `Download` 读同目录同名
+`.lrc` / `.ttml` / `.vtt`；飞牛接原生 `/lyric/list?trackGUID=`；OpenSubsonic 接
+`getLyricsBySongId` → 回落 `getLyrics`；三者都缺才按「歌名+艺人」查在线歌词。
+`NASLyricNormalizer` 负责 UTF-8 / UTF-16 / GB18030 解码与 VTT / TTML → LRC 时间轴转换，
+纯文本无时间轴时不伪造时间轴。详见 [`Beans/NAS/NASMediaProvider.swift`](Beans/NAS/NASMediaProvider.swift)
+与 [`NASLyricTools.swift`](Beans/NAS/NASLyricTools.swift)。
 
 ---
 

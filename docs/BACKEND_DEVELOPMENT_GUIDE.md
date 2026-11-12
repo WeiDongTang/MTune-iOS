@@ -2,7 +2,7 @@
 
 > 目标读者：需要为 MTune iOS App 编写 / 替换**配套后台服务**的开发者 / AI Coding Agent。
 > 本文所有接口、字段名、鉴权方式、云控参数均**逐行核对自当前工程源码**，可直接作为实现契约使用。
-> 适用版本：MTune **3.3.4 (build 9)**。
+> 适用版本：MTune **3.3.5 (build 10)**。
 >
 > ## ⚠️ v3.3 现状（务必先读）
 >
@@ -281,7 +281,7 @@ if let badgeStyle = response.exclusiveBadgeStyle {
 | `device_name` | `iPhone` | `UIDevice.current.model` |
 | `system` | `iOS 26.1` | 系统名 + 版本 |
 | `system_version` | `26.1` | 系统版本 |
-| `app_version` | `3.3.4` | `UpdateChecker.currentVersion` |
+| `app_version` | `3.3.5` | `UpdateChecker.currentVersion` |
 | `app_build` | `7` | `CFBundleVersion` |
 | `listening_seconds` | `12345` | 累计听歌秒数（取整） |
 | `listening_play_count` | `678` | 累计播放次数 |
@@ -432,7 +432,7 @@ if let badgeStyle = response.exclusiveBadgeStyle {
 {
   "user_id":"...", "public_user_id":"5201314", "device_model":"iPhone15,3",
   "device_name":"iPhone", "system_name":"iOS", "system_version":"26.1",
-  "app_version":"3.3.3", "app_build":"9", "last_seen_at":"...",
+  "app_version":"3.3.3", "app_build":"10", "last_seen_at":"...",
   "enabled":true, "changed_at":"..."
 }
 ```

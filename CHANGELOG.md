@@ -1,5 +1,52 @@
 # MTune 更新日志
 
+## 3.3.5 (build 10)（2026-11-12）
+
+> 本轮补齐 **NAS 歌曲在播放界面的封面与歌词**，只动播放页呈现层与 NAS 媒体资源读取，
+> 不改 v3.3.3 的播放层（`NASStreamLoader`）、列库逻辑、在线平台枚举或 Server 端。
+> 方案按用户选择：**歌词「本地优先 + 在线兜底」**、**标准 sidecar 匹配**、**封面全链路接入**。
+
+### 一、为什么之前封面和歌词都是空的（根因）
+
+| 现象 | 根因 |
+|---|---|
+| 播放页无封面 | `NASItem.asSong()` 传 `coverURL: nil`；更关键的是通用 `CoverImage` / `BeansCoverImageLoader` / 锁屏 `MPMediaItemArtwork` / 封面取色都用裸 `URLSession.data(from:)` 或 `Data(contentsOf:)`，**带不了 `_sid` / Cookie / `authx` 鉴权头**。v3.3.3 做的带鉴权 `coverRequest(for:)` 只用在曲库列表，播放页与锁屏未接 |
+| 播放页无歌词 | `PlayerView.loadLyrics()` 按 `song.source` 分支，NAS 曲目借用 `.netease` → 落到 `NetEaseAPI.lyricWithTranslation(id: song.id)`，用合成的 `stableSongID` 查网易云曲库，**必然为空**；缓存键 `netease:<id>` 还可能撞真实歌曲 |
+
+### 二、对照 primuse 核对的接口结论（硬结论）
+
+| 服务 | primuse 的歌词 / 封面做法 | 本版落地 |
+|---|---|---|
+| **群晖 Audio Station** | **没有 `SYNO.AudioStation.Lyrics` 这类歌词 CGI**。歌词靠 `SYNO.FileStation.Download` 读同目录 sidecar（`song.lrc` → `.ttml` / `.vtt`、`<曲名>.<语言>.vtt`、CUE 分轨）+ 内嵌歌词；封面 sidecar `song.jpg` → `song-cover.jpg` → `folder.jpg` / `cover.jpg` | 新增 `SYNO.FileStation.List` 列同目录 + `SYNO.FileStation.Download` 下载全文，请求形状与 primuse `SynologyAPI.downloadFile` 一致（`api/method/path/mode/_sid`） |
+| **飞牛** | 原生服务端歌词 `GET /lyric/list?trackGUID=`，`FnMusicLyricSelection` 按来源优先级（内嵌 > 外部 LRC > 手动）选候选，并把服务端 `offset` 并进 `[offset:]` | 新增 `/lyric/list` 解析，同款候选选择 + 偏移合并 |
+| **OpenSubsonic** | `getLyricsBySongId`（结构化、带时间轴）→ 回落老 `getLyrics`（按 artist+title，纯文本） | 两条都接，`structuredLyrics[].line[].start` 转 `[mm:ss.xx]` |
+| **在线歌词** | — | 本地全缺时才按「歌名+艺人」走网易云搜索，再兜底酷狗 `lyrics.kugou.com` |
+
+### 三、封面方案：落本地文件，通用链路零改动
+
+新增 `Beans/NAS/NASMediaProvider.swift` 的 `NASArtworkStore`：用 `NASService.coverRequest(for:)` 下载带鉴权封面 → 校验是图片（并识别 `HTTP 200 + JSON` 错误体）→ 转 JPEG 写入 `Caches/MTuneNASArtwork/<FNV-1a>.jpg`，对外只给 `file://` URL。
+
+`PlayerManager` 新增 `@Published nasArtworkURL`，切歌时清空、与音频解析并行异步取图，到位后刷新播放页与锁屏；`displayCoverURL`、`MiniPlayerView`、`updateNowPlaying()` 两处锁屏 artworkURL、`extractCoverPalette()` 全部优先取它。因为拿到的是本地文件 URL，`CustomCoverMedia.previewImage(at:)` / `systemArtworkImage(at:)` / 图片内存缓存都能直接工作，**没有改 `Song` 模型、没改持久化、没改通用 `CoverImage`**。服务端封面接口无结果时，群晖 / 文件通道再按 primuse 命名规则找同目录封面图。
+
+### 四、歌词方案：本地优先 → 在线兜底
+
+`PlayerView.loadLyrics()` 与 `MiniPlayerView.loadMiniLyrics()` 对 `song.nasItem != nil` 短路到 `NASLyricsProvider`，缓存键统一 `nas:<item.key>`（不再借用 `netease:` 段）：
+
+1. **群晖 / 文件通道**：`item.path` 的父目录 → `SYNO.FileStation.List` → 按「同名 `.lrc` / `.ttml` / `.vtt`，再兼容 `<曲名>.<语言>.<ext>`」挑 sidecar → `SYNO.FileStation.Download` 读全文；
+2. **飞牛**：`/lyric/list?trackGUID=` 候选选择；
+3. **OpenSubsonic**：`getLyricsBySongId` → `getLyrics`；
+4. **都拿不到**：`NASOnlineLyricFallback` 按「歌名+艺人」走网易云搜索，再兜底酷狗按名搜。
+
+`NASLyricNormalizer` 负责 UTF-8 / UTF-16 / GB18030 解码（中文 Windows 生成的 `.lrc` 常见 GBK），并把 VTT / TTML 时间轴转成 `LyricParser` 认识的 `[mm:ss.xx]` 行。**纯文本无时间轴时不伪造时间轴**，继续交给在线兜底或保持空白。
+
+### 五、边界与验证
+
+- 本机无 Xcode / swiftc，真实编译由 GitHub Actions 验证；141 个 Swift 文件括号 / 字符串剥离检查 0 异常。
+- 本版按「标准 sidecar」力度，**未做** CUE 分轨歌词、内嵌歌词（ID3 / MP4 atoms）、`<曲名>.<语言>.vtt` 的完整语言优选、TTML 逐字时间轴；这些 primuse 有但改动大，需要时再补。
+- 老 Subsonic `getLyrics` 只返回无时间轴纯文本，本版不伪造时间轴，这类服务端仍会显示无歌词并回落到在线兜底。
+- 封面 / 歌词读取失败一律静默降级，**绝不影响出声**；群晖文件通道需具备 FileStation 读取权限，否则 sidecar 读不到会自动走在线兜底。
+- **Server 端本轮无需重新部署**。
+
 ## 3.3.4 (build 9)（2026-11-12）
 
 > 本轮只调整「NAS 曲库入口」的位置与呈现方式，不改动 NAS 播放 / 列库 / 封面等逻辑，

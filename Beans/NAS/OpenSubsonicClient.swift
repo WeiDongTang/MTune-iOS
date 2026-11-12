@@ -178,6 +178,47 @@ final class OpenSubsonicClient {
 
     // MARK: - 播放 / 封面
 
+    /// v3.3.5：OpenSubsonic 歌词（primuse SubsonicSource.routedLyrics 同款）：
+    /// 先 `getLyricsBySongId`（结构化、可带时间轴）→ 回落老 `getLyrics`（artist+title，纯文本）。
+    func lyrics(for item: NASItem) async -> String? {
+        guard case .subsonic(let id) = item.kind else { return nil }
+        var envelope = try? await request("getLyricsBySongId",
+                                          extra: ["id": id, "enhanced": "true"])
+        if envelope == nil {
+            envelope = try? await request("getLyricsBySongId", extra: ["id": id])
+        }
+        if let env = envelope,
+           let text = Self.structuredLyricsText(env), !text.isEmpty { return text }
+        if let legacy = try? await request(
+            "getLyrics", extra: ["artist": item.artist, "title": item.title]
+        ),
+           let lyrics = legacy["lyrics"] as? [String: Any],
+           let value = Self.stringValue(lyrics["value"]), !value.isEmpty {
+            return value
+        }
+        return nil
+    }
+
+    /// `structuredLyrics[].line[]` 的 `start`（毫秒）转成 `[mm:ss.xx]` 行。
+    private static func structuredLyricsText(_ envelope: [String: Any]) -> String? {
+        let container = envelope["lyricsList"] as? [String: Any]
+        let tracks = container?["structuredLyrics"] as? [[String: Any]]
+            ?? envelope["structuredLyrics"] as? [[String: Any]]
+            ?? []
+        let chosen = tracks.first(where: { ($0["synced"] as? Bool) ?? false }) ?? tracks.first
+        guard let lines = chosen?["line"] as? [[String: Any]] else { return nil }
+        var out: [String] = []
+        for line in lines {
+            let start = (Self.doubleValue(line["start"]) ?? 0) / 1000.0
+            let text = Self.stringValue(line["value"])?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !text.isEmpty {
+                out.append("[\(NASLyricNormalizer.lrcTime(start))]\(text)")
+            }
+        }
+        return out.isEmpty ? nil : out.joined(separator: "\n")
+    }
+
     func playback(for item: NASItem) async throws -> NASPlayback {
         guard case .subsonic(let id) = item.kind else {
             throw NASError.invalidResponse("非 OpenSubsonic 曲目")

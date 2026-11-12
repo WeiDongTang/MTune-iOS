@@ -65,7 +65,9 @@ struct PlayerView: View {
     }
 
     private var displayCoverURL: URL? {
-        customCovers.url(for: song) ?? song?.coverURL
+        customCovers.url(for: song)
+            ?? (song?.nasItem != nil ? player.nasArtworkURL : nil)
+            ?? song?.coverURL
     }
     @AppStorage("beans.djVisual") private var djVisualEnabled = false
     @AppStorage("beans.djVisualIntensity") private var djVisualIntensity = 0.8
@@ -5264,6 +5266,12 @@ struct PlayerView: View {
 
     private func loadLyrics() async {
         guard let song else { return }
+        // v3.3.5：NAS 曲目借用 .netease，按 stableSongID 去网易云查歌词必然为空；
+        // 这里短路到「本地 sidecar / 服务端歌词 → 在线兜底」链路。
+        if let item = song.nasItem {
+            await loadNASLyrics(song: song, item: item)
+            return
+        }
         let identity = song.identityKey
         func apply(_ parsed: [LyricLine]) {
             guard self.song?.identityKey == identity, !parsed.isEmpty else { return }
@@ -5344,6 +5352,24 @@ struct PlayerView: View {
                 }
             }
         }
+    }
+
+    /// v3.3.5：NAS 曲目专用歌词。本地优先 → 在线兜底，缓存用独立 `nas:` 前缀，
+    /// 不污染在线平台歌词缓存，也不与 stableSongID 撞车。
+    private func loadNASLyrics(song: Song, item: NASItem) async {
+        let identity = song.identityKey
+        let cacheKey = "nas:" + item.key
+        if let cached = LyricsCache.shared.value(for: cacheKey) {
+            let parsed = LyricParser.parse(cached.lyric)
+            if self.song?.identityKey == identity, !parsed.isEmpty { self.lyrics = parsed }
+        }
+        guard let raw = await NASLyricsProvider.shared.lyrics(for: item), !raw.isEmpty else {
+            return
+        }
+        let parsed = LyricParser.parse(raw)
+        guard self.song?.identityKey == identity, !parsed.isEmpty else { return }
+        self.lyrics = parsed
+        LyricsCache.shared.save(lyric: raw, translation: nil, for: cacheKey)
     }
 
     /// 一次性提取当前封面主色，带动整个播放器配色动态变化（失败时保持主题回退色，不影响任何功能）

@@ -275,6 +275,36 @@ final class NASService: ObservableObject {
         }
     }
 
+    // MARK: - 播放页封面 / 本地歌词（v3.3.5）
+
+    /// 列同目录文件（找 sidecar 歌词 / 目录封面）。会话失效时重登一次。
+    func listFiles(in directory: String) async throws -> [NASFileRef] {
+        do {
+            return try await synologyClient.listFiles(in: directory)
+        } catch NASError.sessionExpired {
+            synologyClient.invalidateSession()
+            return try await synologyClient.listFiles(in: directory)
+        }
+    }
+
+    /// 下载 sidecar 文件全文；会话失效时重登一次。
+    func downloadFile(at path: String) async throws -> Data {
+        do {
+            return try await synologyClient.downloadFile(at: path)
+        } catch NASError.sessionExpired {
+            synologyClient.invalidateSession()
+            return try await synologyClient.downloadFile(at: path)
+        }
+    }
+
+    func feiniuLyrics(for item: NASItem) async -> String? {
+        await feiniuClient.lyrics(for: item)
+    }
+
+    func subsonicLyrics(for item: NASItem) async -> String? {
+        await subsonicClient.lyrics(for: item)
+    }
+
     /// Song.nasItem.key → NASItem（持久化还原后仍能找到）
     func item(forKey key: String) -> NASItem? { items.first { $0.key == key } }
 

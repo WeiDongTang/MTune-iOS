@@ -75,6 +75,21 @@ enum ChangelogStore {
 
     static let logs: [VersionLog] = [
         VersionLog(
+            id: "3.3.5",
+            version: "3.3.5",
+            title: "MTune",
+            features: [
+                "NAS 歌曲在播放页 / 锁屏 / mini 条显示封面：按服务鉴权下载后落本地缓存，绕开通用图片链路无法携带鉴权头的限制",
+                "NAS 歌曲支持歌词：优先读取歌曲同目录的 .lrc / .ttml / .vtt（兼容语言标签、UTF-8 / UTF-16 / GB18030 编码），也可读目录封面",
+                "飞牛原生 /lyric/list 歌词、OpenSubsonic getLyricsBySongId 结构化歌词接入；本地缺失时自动按「歌名+艺人」查在线歌词兜底"
+            ],
+            fixes: [
+                "修复播放 NAS 歌曲时封面与歌词全空：此前 asSong() 封面为 nil，且歌词按网易云曲库 ID 查询必然落空",
+                "对照 primuse 核对接口：群晖 Audio Station 无歌词 CGI，改走 SYNO.FileStation.Download 读同目录 sidecar；封面补目录 sidecar 兜底",
+                "VTT / TTML 时间轴自动转成 LRC；歌词用独立 nas: 缓存键，不与在线平台歌词缓存混淆"
+            ]
+        ),
+        VersionLog(
             id: "3.3.4",
             version: "3.3.4",
             title: "MTune",

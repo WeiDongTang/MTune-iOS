@@ -276,6 +276,77 @@ final class FeiNiuClient {
 
     // MARK: - 播放 / 封面
 
+    /// v3.3.5：飞牛原生歌词 `GET /lyric/list?trackGUID=`（primuse FnMusicAPI.preferredLyrics 同款）。
+    /// `data` 可能是 `{list, preferred}` 或直接是数组；候选按来源优先级排，
+    /// 优先 `preferred`，再取第一份带时间轴的歌词，并把服务端校准偏移并进 `[offset:]`。
+    func lyrics(for item: NASItem) async -> String? {
+        guard case .feiniu(let guid) = item.kind else { return nil }
+        guard let envelope = try? await get("/lyric/list", query: ["trackGUID": guid]) else {
+            return nil
+        }
+        // data 可能是 {list, preferred}，也可能直接是数组或整包；分开传避免 Any? 类型推断歧义。
+        if let inner = envelope["data"] {
+            return Self.parseLyricCandidates(inner)
+        }
+        return Self.parseLyricCandidates(envelope)
+    }
+
+    private static func parseLyricCandidates(_ payload: Any?) -> String? {
+        let dict = payload as? [String: Any]
+        let rawList = dict?["list"] as? [[String: Any]]
+            ?? payload as? [[String: Any]]
+            ?? []
+        guard !rawList.isEmpty else { return nil }
+        var ordered = rawList.sorted { Self.sourceRank($0) < Self.sourceRank($1) }
+        let preferred = dict.flatMap { Self.stringValue($0["preferred"]) }
+        if let preferred, !preferred.isEmpty,
+           let index = ordered.firstIndex(where: {
+               Self.stringValue($0["guid"]) == preferred || Self.stringValue($0["id"]) == preferred
+           }) {
+            let chosen = ordered.remove(at: index)
+            ordered.insert(chosen, at: 0)
+        }
+        for candidate in ordered {
+            guard var text = Self.stringValue(candidate["content"])
+                ?? Self.stringValue(candidate["text"]), !text.isEmpty else { continue }
+            guard NASLyricNormalizer.hasLRCTimeTag(text) else { continue }
+            let offset = Self.intValue(candidate["offset"]) ?? 0
+            if offset != 0 {
+                let embedded = Self.embeddedOffset(in: text)
+                let finalOffset = offset - embedded
+                text = text.replacingOccurrences(
+                    of: #"\[offset:[^\]]*\]"#, with: "", options: .regularExpression
+                )
+                if finalOffset != 0 { text = "[offset:\(finalOffset)]\n" + text }
+            }
+            return text
+        }
+        // 纯文本候选：无时间轴时 LyricParser 会得到空数组，继续走在线兜底，不伪造时间轴。
+        for candidate in ordered {
+            if let text = Self.stringValue(candidate["content"])
+                ?? Self.stringValue(candidate["text"]), !text.isEmpty { return text }
+        }
+        return nil
+    }
+
+    /// 服务端 source：1 内嵌 > 2 外部 LRC > 4 手动 > 其它（primuse FnMusicLyricSelection.Source）。
+    private static func sourceRank(_ candidate: [String: Any]) -> Int {
+        switch Self.intValue(candidate["source"]) ?? 99 {
+        case 1: return 0
+        case 2: return 1
+        case 4: return 2
+        default: return 3
+        }
+    }
+
+    private static func embeddedOffset(in text: String) -> Int {
+        guard let regex = try? NSRegularExpression(pattern: #"\[offset:([+-]?\d+)\]"#),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text),
+              let value = Int(text[range]) else { return 0 }
+        return value
+    }
+
     func playback(for item: NASItem) async throws -> NASPlayback {
         guard case .feiniu(let guid) = item.kind else {
             throw NASError.invalidResponse("非飞牛曲目")

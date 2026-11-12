@@ -116,7 +116,7 @@ struct MiniPlayerView: View {
     private var trackSummary: some View {
         HStack(alignment: .top, spacing: 8) {
             CoverImage(
-                url: player.currentSong?.coverURL,
+                url: player.nasArtworkURL ?? player.currentSong?.coverURL,
                 song: player.currentSong,
                 size: presentation.isInline ? 28 : 32,
                 cornerRadius: 7
@@ -171,7 +171,17 @@ struct MiniPlayerView: View {
         guard let song = player.currentSong else { return }
         let identity = song.identityKey
         var raw: String?
-        if song.source == .kugou, let hash = song.kugouHash {
+        if let item = song.nasItem {
+            // v3.3.5：与播放页共用 `nas:` 缓存；缓存未命中才走本地/在线歌词链。
+            let cacheKey = "nas:" + item.key
+            raw = LyricsCache.shared.value(for: cacheKey)?.lyric
+            if raw?.isEmpty ?? true {
+                raw = await NASLyricsProvider.shared.lyrics(for: item)
+                if let raw, !raw.isEmpty {
+                    LyricsCache.shared.save(lyric: raw, translation: nil, for: cacheKey)
+                }
+            }
+        } else if song.source == .kugou, let hash = song.kugouHash {
             raw = await KugouMusicAPI.shared.lyric(hash: hash, duration: song.duration)
         } else if song.source == .qq, let mid = song.qqMid {
             raw = try? await QQMusicAPI.shared.lyric(songmid: mid)

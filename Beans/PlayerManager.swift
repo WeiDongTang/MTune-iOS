@@ -801,6 +801,8 @@ final class PlayerManager: NSObject, ObservableObject {
         // v3.3.3：切歌时释放上一首 NAS 的资源加载器并取消在途请求。
         nasStreamLoader?.invalidate()
         nasStreamLoader = nil
+        // v3.3.5：切歌即清空上一首 NAS 封面，避免新歌先显示旧图。
+        nasArtworkURL = nil
         audioRecoveryWorkItem?.cancel()
         audioRecoveryWorkItem = nil
         stopAudioSessionWatchdog()
@@ -843,6 +845,14 @@ final class PlayerManager: NSObject, ObservableObject {
             // 群晖 NAS 曲目：独立于在线平台/第三方音源解析链，直接换取带鉴权的播放地址。
             // 放在最前面可避免 NAS 歌曲落入 netease 官方解析、VIP 判定与跨平台回退逻辑。
             if let nasItem = song.nasItem {
+                // v3.3.5：封面与音频解析并行，封面晚到不影响出声，到位后刷新播放页与锁屏。
+                Task { @MainActor in
+                    let artwork = await NASArtworkStore.shared.localURL(for: nasItem)
+                    guard self.loadGeneration == generation,
+                          self.currentSong?.identityKey == song.identityKey else { return }
+                    self.nasArtworkURL = artwork
+                    if artwork != nil { self.updateNowPlaying() }
+                }
                 await self.loadNASPlayback(song: song, item: nasItem,
                                           generation: generation, resumeAt: initialProgress)
                 return
@@ -987,6 +997,10 @@ final class PlayerManager: NSObject, ObservableObject {
     // MARK: - NAS 播放（v3.3.3 按 primuse 重做）
     /// AVURLAsset 不 retain resourceLoader delegate，必须由本类强引用到切歌。
     private var nasStreamLoader: NASStreamLoader?
+    /// v3.3.5：当前 NAS 曲目的本地封面（file://）。NAS 封面带鉴权头，通用图片链路
+    /// 无法直接加载，故由 NASArtworkStore 落盘后把 URL 发布给播放页 / 锁屏 / mini 条。
+    /// 切歌时清空，非 NAS 曲目恒为 nil，不影响在线歌曲的自定义封面逻辑。
+    @Published private(set) var nasArtworkURL: URL?
 
     /// 不再把 NAS 直链直接丢给 AVPlayer + 私有 header key，而是交给
     /// NASStreamLoader 用自定义 scheme 自行请求（鉴权头 / Range / 会话重登全在里面）。
@@ -2714,7 +2728,7 @@ final class PlayerManager: NSObject, ObservableObject {
         if sameSong, let artwork = nowPlayingInfo[MPMediaItemPropertyArtwork] {
             info[MPMediaItemPropertyArtwork] = artwork
         }
-        if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL {
+        if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? nasArtworkURL ?? song.coverURL {
             let artworkKey = song.identityKey + "|" + artworkURL.absoluteString
             if let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
                 info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
@@ -2762,7 +2776,7 @@ final class PlayerManager: NSObject, ObservableObject {
         nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
         nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
         nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
-        if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
+        if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? nasArtworkURL ?? song.coverURL,
            let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
             nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
         }

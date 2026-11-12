@@ -320,6 +320,50 @@ final class NASClient {
         return result
     }
 
+    /// v3.3.5：列出同目录文件，用于找 sidecar 歌词 / 目录封面。
+    /// 请求形状与 primuse `SynologyAPI.downloadFile` 一致：SYNO.FileStation.* + `_sid`。
+    func listFiles(in directory: String) async throws -> [NASFileRef] {
+        try await ensureSession()
+        let url = try cgiURL(api: "SYNO.FileStation.List", method: "list", version: 2, extra: [
+            "folder_path": directory,
+            "additional": "real_path,size,time,type",
+            "limit": "1000", "offset": "0"
+        ])
+        let (data, _) = try await session.data(from: url)
+        let json = try Self.parseEnvelope(data, api: "SYNO.FileStation.List")
+        guard let body = json["data"] as? [String: Any],
+              let files = body["files"] as? [[String: Any]] else {
+            throw NASError.invalidResponse("FileStation.List 无 files")
+        }
+        return files.compactMap { item -> NASFileRef? in
+            guard let p = item["path"] as? String, let n = item["name"] as? String else { return nil }
+            return NASFileRef(name: n, path: p, isDirectory: (item["isdir"] as? Bool) ?? false)
+        }
+    }
+
+    /// v3.3.5：下载 sidecar 文件全文（`entry.cgi?api=SYNO.FileStation.Download&method=download&path=...&mode=download&_sid=...`）。
+    /// primuse 明确提醒：二进制端点在 sid 过期 / 路径不存在时会回 `HTTP 200 + JSON` 错误体。
+    func downloadFile(at path: String) async throws -> Data {
+        try await ensureSession()
+        let url = try cgiURL(api: "SYNO.FileStation.Download", method: "download", version: 2, extra: [
+            "path": path, "mode": "download"
+        ])
+        let (data, response) = try await session.data(from: url)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw NASError.http(http.statusCode)
+        }
+        let head = String(data: Data(data.prefix(256)), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if head.hasPrefix("{"),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let ok = json["success"] as? Bool, !ok {
+            let code = (json["error"] as? [String: Any])?["code"] as? Int ?? -1
+            if [105, 106, 107, 119, 150].contains(code) { throw NASError.sessionExpired }
+            throw NASError.invalidResponse("FileStation.Download 错误 \(code)")
+        }
+        return data
+    }
+
     /// 按当前生效通道列全库
     func fetchLibrary() async throws -> [NASItem] {
         try await ensureSession()
