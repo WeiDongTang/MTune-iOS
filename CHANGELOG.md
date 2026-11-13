@@ -1,5 +1,54 @@
 # MTune 更新日志
 
+## 3.3.9 (build 14)（2026-11-13）
+
+**本版三件事**：批量下载改为应用内后台队列；下载管理分「正在下载 / 下载完成」两段并把进度收敛到前者；下载完成的歌曲点击直接播放本地文件，实现真正的离线播放。单曲下载时页面上的进度条改为「《歌名》下载中」文字提示。最低系统仍 iOS 16.0，未新增系统级后台会话权限或 Widget Extension，Server 端无需重新部署。
+
+### 一、批量下载后台化 + 统一任务中心
+
+旧实现里 `BatchDownloadSheet.onDisappear` 会调用 `downloader.cancel()`，关闭页面即中断；进行中进度只存在于 `DownloadManager.songProgress`（全局浮层与歌曲行内），批量队列里排队中的歌完全不显示。
+
+按用户选择的「**应用内后台队列**」落地（不引入 `URLSessionConfiguration.background`，因此无需 AppDelegate、无需新 entitlements、iOS 16 不变）：
+
+| 改动 | 说明 |
+|---|---|
+| 关闭页面不中断 | 移除 `onDisappear` 的 `cancel()`；任务由单例 `BatchDownloadManager.shared` 持有，页面销毁不影响 |
+| 新建 `DownloadTaskCenter` | 统一任务表：排队中 / 下载中 / 成功 / 失败 / 已中断，含来源（批量 / 单曲）、进度、失败原因、完成文件名 |
+| 单曲也能看到 | `SongCell` 与播放页的单曲下载走同一入口，默认 `origin: .single` 自动登记 |
+| 批量整批登记 | `start()` 先把整批歌登记为「排队中」，逐首转「下载中」 |
+| 持久化 | 任务清单落 `Documents/MTuneDownloads/tasks.json`；App 重启把在途任务标「已中断」供手动重试，**不自动偷偷重下** |
+| 失败保留 | 失败 / 中断任务留在列表，支持单条重试与「全部重试」，串行执行避免抢占网络 |
+
+诚实边界：这是**应用内**后台队列，App 前台或正在播放音乐时会持续下载；锁屏 / 切到别的 App 期间由系统按 URLSession 默认行为续传、回前台自动继续，**不保证 App 被系统彻底终止后仍完成**。系统级后台会话需新增 AppDelegate 与 background URLSession，本版按用户选择未纳入。
+
+### 二、下载管理分两段 + 进度条收敛
+
+「我的 → 下载管理」新增分段切换：
+
+- **正在下载**：排队中 / 下载中 / 失败 / 已中断任务，保留完整进度条与百分比、状态、来源、失败原因、单条重试 / 移除、批量重试；
+- **下载完成**：原有 `DownloadLibraryStore`（目录扫描 + 索引合并），逐首分享 / 删除、一键清空、总占用统计。
+
+单曲下载时页面上的进度条按用户要求改为纯文字「《歌名》下载中」：全局浮层 `ToastView` 与 `SongCell` 行内两处都去掉 `ProgressView` 与百分比，**真实进度统一收敛到「正在下载」页**。两处数据源相互独立（页面提示读 `DownloadManager.songProgress`，下载管理读 `DownloadTaskCenter`），简化页面提示不会影响下载管理里的进度条。
+
+### 三、离线播放
+
+`Song` 新增可选字段 `localFileURL`（`decodeIfPresent`，旧收藏 / 队列缓存兼容），`identityKey` 对本地文件用 `local-<文件名>` 避免与在线同名歌撞车。
+
+| 能力 | 实现 |
+|---|---|
+| 点击直接播 | 下载完成页整行点击或菜单「播放」→ `DownloadedTrack.asSong()` → `player.play(songs:)`；`loadCurrent()` 最前面短路到 `file://`，不解析任何在线地址、不做 VIP / 跨平台判定 |
+| 播放全部 | 「下载完成」顶部「播放全部」把全部已下载曲目组成播放队列，可上一首 / 下一首连续离线听 |
+| 真实时长 | 下载记录 `duration` 为 0，`loadLocalPlayback` 异步读 `AVURLAsset.load(.duration)` 补全进度分母并刷新锁屏时长 |
+| 离线封面 | 下载成功时异步把在线封面转 JPEG 落 `<同名>.jpg` 侧车文件，`DownloadedTrack.coverFileName` 记录；`file://` 复用 v3.3.6 本地封面同步直读链路，断网也能显示 |
+| 失败不误导 | 本地文件加载失败直接提示文件损坏 / 删除重下，`attemptCrossPlatformFallbackIfNeeded` 与 item 失败链都加 `localFileURL` 短路，杜绝「正在查找其它平台同一歌曲」 |
+
+若下载时歌曲没有封面 URL，离线播放回落占位图（本版未读取音频内嵌 artwork，封面完全依赖下载时落盘的侧车文件）；歌词缓存按用户选择未纳入本版，离线播放仍可正常出声。
+
+### 四、其它
+
+- 中英本地化新增 21 个下载管理文案键（`zh-Hans` / `en`）。
+- 保留批量下载页「取消下载」按钮（用户主动取消），取消时剩余排队任务标为可重试。
+
 ## 3.3.8 (build 13)（2026-11-12）
 
 **本版三件事**：CI 改为双轨发布（历史版本不再被覆盖）、新增锁屏 / 车载歌词四档输出、NAS 曲库首次打开自动执行通道探测。最低系统仍 iOS 16.0，未新增 Widget Extension，Server 端无需重新部署。

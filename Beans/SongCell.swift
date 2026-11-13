@@ -76,21 +76,16 @@ struct SongCell: View {
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
             if let download = downloadProgress {
-                VStack(spacing: 3) {
-                    if let fraction = download.fractionCompleted {
-                        ProgressView(value: fraction)
-                            .tint(Color.beansAmber)
-                        Text("\(Int((fraction * 100).rounded()))%")
-                            .font(BeansFont.appFont(10, .medium, .monospaced))
-                            .foregroundStyle(Color.beansComment)
-                            .monospacedDigit()
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(Color.beansAmber)
-                    }
+                // v3.3.9：行内只提示「下载中」，进度条与百分比收敛到下载管理。
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.beansAmber)
+                    Text(NSLocalizedString("download.downloading", comment: ""))
+                        .font(BeansFont.appFont(10, .medium))
+                        .foregroundStyle(Color.beansComment)
                 }
-                .frame(width: 46, height: 32)
+                .frame(width: 60, height: 32)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("正在下载 \(download.title)")
             } else if isCurrent && player.isPlaying {

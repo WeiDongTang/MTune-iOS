@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import UIKit
 
 // MARK: - 已下载歌曲记录
 
@@ -12,6 +13,9 @@ struct DownloadedTrack: Identifiable, Hashable, Codable {
     var quality: String
     var addedAt: TimeInterval
     var fileSize: Int64
+    /// v3.3.9：下载时落盘的侧车封面文件名（`<同名>.jpg`），离线播放可用。
+    /// Optional 字段用 decodeIfPresent，旧 index.json 无此键也能正常解码。
+    var coverFileName: String?
 
     var id: String { fileName }
 
@@ -42,6 +46,41 @@ struct DownloadedTrack: Identifiable, Hashable, Codable {
         df.dateStyle = .medium
         df.timeStyle = .short
         return df.string(from: Date(timeIntervalSince1970: addedAt))
+    }
+}
+
+// MARK: - 离线播放用 Song
+
+extension DownloadedTrack {
+    /// 侧车封面（下载时落盘），无则回落占位图；file:// 保证断网也能显示。
+    var localCoverURL: URL? {
+        guard let name = coverFileName, !name.isEmpty else { return nil }
+        let url = Self.downloadsDirectory.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// 构造离线播放曲目。`source` 仅为占位：identityKey 由 localFileURL 决定，
+    /// PlayerManager.loadCurrent 会在最前面直接短路到 file://，完全不触网。
+    func asSong() -> Song {
+        Song(
+            id: Self.stableID(for: fileName),
+            name: title,
+            artists: artist,
+            album: "",
+            coverURL: localCoverURL,
+            duration: 0,
+            source: .netease,
+            localFileURL: fileURL
+        )
+    }
+
+    /// djb2：跨启动稳定。String.hashValue 带随机种子，不能用作持久化标识。
+    static func stableID(for fileName: String) -> Int {
+        var hash: UInt64 = 5381
+        for byte in fileName.utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        return Int(hash % 2_000_000_000)
     }
 }
 
@@ -104,11 +143,46 @@ final class DownloadLibraryStore: ObservableObject {
             artist: song.artists,
             quality: quality.displayName,
             addedAt: Date().timeIntervalSince1970,
-            fileSize: size
+            fileSize: size,
+            coverFileName: nil
         )
         var index = loadIndex()
         index.removeAll { $0.fileName == name }
         index.append(track)
+        writeIndex(index)
+        refresh()
+    }
+
+    /// v3.3.9：把在线封面转 JPEG 落到下载目录作为侧车文件，离线播放时可用。
+    /// 由 DownloadManager 在音频下载成功后异步调用，失败完全静默、不影响音频。
+    func attachCover(for fileName: String, remoteURL: URL?) async {
+        guard let remoteURL,
+              let scheme = remoteURL.scheme?.lowercased(), scheme.hasPrefix("http") else { return }
+        let stem = (fileName as NSString).deletingPathExtension
+        let coverName = "\(stem).jpg"
+        let dest = downloadsDirectory.appendingPathComponent(coverName)
+        if FileManager.default.fileExists(atPath: dest.path) {
+            linkCover(fileName: fileName, coverName: coverName)
+            return
+        }
+        var request = URLRequest(url: remoteURL)
+        request.timeoutInterval = 8
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) { return }
+            guard let image = UIImage(data: data),
+                  let jpeg = image.jpegData(compressionQuality: 0.82) else { return }
+            try jpeg.write(to: dest, options: .atomic)
+            linkCover(fileName: fileName, coverName: coverName)
+        } catch {
+            // 封面非关键路径：无封面时播放页回落占位图，离线音频照常可播。
+        }
+    }
+
+    private func linkCover(fileName: String, coverName: String) {
+        var index = loadIndex()
+        guard let i = index.firstIndex(where: { $0.fileName == fileName }) else { return }
+        index[i].coverFileName = coverName
         writeIndex(index)
         refresh()
     }
@@ -143,7 +217,8 @@ final class DownloadLibraryStore: ObservableObject {
                     artist: artist,
                     quality: (name as NSString).pathExtension.uppercased(),
                     addedAt: created,
-                    fileSize: size
+                    fileSize: size,
+                    coverFileName: nil
                 ))
             }
         }
@@ -155,12 +230,20 @@ final class DownloadLibraryStore: ObservableObject {
 
     func delete(_ track: DownloadedTrack) {
         try? FileManager.default.removeItem(at: track.fileURL)
+        if let cover = track.coverFileName {
+            try? FileManager.default.removeItem(
+                at: downloadsDirectory.appendingPathComponent(cover))
+        }
         refresh()
     }
 
     func deleteAll() {
         for track in items {
             try? FileManager.default.removeItem(at: track.fileURL)
+            if let cover = track.coverFileName {
+                try? FileManager.default.removeItem(
+                    at: downloadsDirectory.appendingPathComponent(cover))
+            }
         }
         items = []
         writeIndex([])
@@ -192,44 +275,62 @@ final class DownloadLibraryStore: ObservableObject {
     }
 }
 
-// MARK: - 下载管理页
+// MARK: - 下载管理页（v3.3.9：正在下载 / 下载完成）
+
+private enum DownloadSection: String, CaseIterable, Identifiable {
+    case active
+    case finished
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .active: return NSLocalizedString("download.section.active", comment: "")
+        case .finished: return NSLocalizedString("download.section.finished", comment: "")
+        }
+    }
+}
 
 struct DownloadLibraryView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var player: PlayerManager
     @ObservedObject private var store = DownloadLibraryStore.shared
+    @ObservedObject private var tasks = DownloadTaskCenter.shared
+    @State private var section: DownloadSection = .active
     @State private var shareItem: ShareFileItem?
     @State private var showDeleteAllConfirm = false
 
     var body: some View {
         NavigationStack {
-            Group {
-                if store.items.isEmpty {
-                    emptyState
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            summaryBar
-                            ForEach(store.items) { track in
-                                trackRow(track)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
-                        .padding(.bottom, 40)
-                    }
-                    .beansScrollIndicatorsHidden()
+            VStack(spacing: 0) {
+                Picker("下载管理", selection: $section) {
+                    Text(activeTabTitle).tag(DownloadSection.active)
+                    Text(finishedTabTitle).tag(DownloadSection.finished)
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                Group {
+                    switch section {
+                    case .active: activeList
+                    case .finished: finishedList
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .navigationTitle("下载管理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { dismiss() }
+                    Button(NSLocalizedString("download.close", comment: "")) { dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    if !store.items.isEmpty {
-                        Button("全部删除", role: .destructive) {
+                    if section == .finished && !store.items.isEmpty {
+                        Button(NSLocalizedString("download.deleteAll", comment: ""), role: .destructive) {
                             showDeleteAllConfirm = true
+                        }
+                    } else if section == .active && !tasks.activeTasks.isEmpty {
+                        Button(NSLocalizedString("download.clearTasks", comment: "")) {
+                            for task in tasks.activeTasks { tasks.remove(id: task.id) }
                         }
                     }
                 }
@@ -247,25 +348,233 @@ struct DownloadLibraryView: View {
             .sheet(item: $shareItem) { item in
                 ShareSheet(items: [item.url])
             }
-            .onAppear { store.refresh() }
+            .onAppear {
+                store.refresh()
+                // 没有在途任务且已有下载文件时，默认落到「下载完成」，
+                // 避免每次进来都先看到空的「正在下载」。
+                if !tasks.hasActiveTasks && !store.items.isEmpty {
+                    section = .finished
+                }
+            }
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "square.and.arrow.down.on.square")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(Color.beansComment.opacity(0.6))
-            Text("还没有下载的歌曲")
-                .font(BeansFont.appFont(17, .semibold))
-                .foregroundStyle(Color.beansLabel)
-            Text("在歌曲列表或播放页下载后，文件会出现在这里，可随时分享或删除。")
-                .font(BeansFont.appFont(13))
-                .foregroundStyle(Color.beansComment)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
+    private var activeTabTitle: String {
+        let count = tasks.activeTasks.count
+        return count > 0 ? "\(DownloadSection.active.title) (\(count))" : DownloadSection.active.title
+    }
+
+    private var finishedTabTitle: String {
+        let count = store.items.count
+        return count > 0 ? "\(DownloadSection.finished.title) (\(count))" : DownloadSection.finished.title
+    }
+
+    // MARK: 正在下载
+
+    private var activeList: some View {
+        Group {
+            if tasks.activeTasks.isEmpty {
+                VStack(spacing: 14) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 52, weight: .light))
+                        .foregroundStyle(Color.beansComment.opacity(0.6))
+                    Text(NSLocalizedString("download.active.empty", comment: ""))
+                        .font(BeansFont.appFont(17, .semibold))
+                        .foregroundStyle(Color.beansLabel)
+                    Text(NSLocalizedString("download.active.emptyHint", comment: ""))
+                        .font(BeansFont.appFont(13))
+                        .foregroundStyle(Color.beansComment)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 40)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if !tasks.retryableTasks.isEmpty {
+                            HStack(spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .foregroundStyle(Color.beansAmber)
+                                Text("\(tasks.retryableTasks.count) 项失败或中断")
+                                    .font(BeansFont.appFont(12, .medium))
+                                    .foregroundStyle(Color.beansLabel)
+                                Spacer()
+                                Button(NSLocalizedString("download.retryAll", comment: "")) {
+                                    tasks.retryAllFailed()
+                                }
+                                .font(BeansFont.appFont(12, .semibold))
+                                .buttonStyle(.borderless)
+                                .disabled(tasks.isRetrying)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background {
+                                BeansGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                        }
+                        ForEach(tasks.activeTasks) { task in
+                            activeRow(task)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 40)
+                }
+                .beansScrollIndicatorsHidden()
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func activeRow(_ task: DownloadTaskRecord) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: activeIcon(for: task.state))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(activeColor(for: task.state))
+                .frame(width: 34, height: 34)
+                .background(Color.beansGlassFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.title)
+                    .font(BeansFont.appFont(14, .semibold))
+                    .foregroundStyle(Color.beansLabel)
+                    .lineLimit(1)
+                Text(task.artist.isEmpty ? "未知歌手" : task.artist)
+                    .font(BeansFont.appFont(11))
+                    .foregroundStyle(Color.beansComment)
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(activeStateLabel(task.state))
+                    Text("·")
+                    Text(task.origin == .batch
+                         ? NSLocalizedString("download.origin.batch", comment: "")
+                         : NSLocalizedString("download.origin.single", comment: ""))
+                    Text("·")
+                    Text(task.quality.displayName)
+                }
+                .font(BeansFont.appFont(10.5))
+                .foregroundStyle(Color.beansComment.opacity(0.85))
+
+                if let reason = task.errorMessage,
+                   task.state == .failed || task.state == .interrupted {
+                    Text(reason)
+                        .font(BeansFont.appFont(10.5))
+                        .foregroundStyle(Color.red.opacity(0.9))
+                        .lineLimit(2)
+                }
+
+                // 进度条只在「正在下载」页保留：页面上的浮层/行内已简化为文字，
+                // 真实百分比与进度统一收敛到这里。
+                if task.state == .downloading {
+                    if let fraction = task.fraction {
+                        ProgressView(value: fraction)
+                            .tint(Color.beansAmber)
+                        Text("\(Int((fraction * 100).rounded()))%")
+                            .font(BeansFont.appFont(10, .medium, .monospaced))
+                            .foregroundStyle(Color.beansComment)
+                            .monospacedDigit()
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(NSLocalizedString("download.resolving", comment: ""))
+                                .font(BeansFont.appFont(11))
+                                .foregroundStyle(Color.beansComment)
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            VStack(spacing: 8) {
+                if task.state == .failed || task.state == .interrupted {
+                    Button(NSLocalizedString("download.retry", comment: "")) {
+                        tasks.retry(ids: [task.id])
+                    }
+                    .font(BeansFont.appFont(12, .semibold))
+                    .buttonStyle(.borderless)
+                    .disabled(tasks.isRetrying)
+                }
+                Button {
+                    tasks.remove(id: task.id)
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .font(.system(size: 17))
+                        .foregroundStyle(Color.beansComment)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(12)
+        .background {
+            BeansGlass(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    private func activeIcon(for state: DownloadTaskState) -> String {
+        switch state {
+        case .queued: return "clock"
+        case .downloading: return "arrow.down.circle.fill"
+        case .succeeded: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.circle.fill"
+        case .interrupted: return "pause.circle.fill"
+        }
+    }
+
+    private func activeColor(for state: DownloadTaskState) -> Color {
+        switch state {
+        case .downloading: return Color.beansAmber
+        case .failed: return Color.red.opacity(0.85)
+        case .succeeded: return Color.green
+        case .queued, .interrupted: return Color.beansComment
+        }
+    }
+
+    private func activeStateLabel(_ state: DownloadTaskState) -> String {
+        switch state {
+        case .queued: return NSLocalizedString("download.state.queued", comment: "")
+        case .downloading: return NSLocalizedString("download.state.downloading", comment: "")
+        case .succeeded: return NSLocalizedString("download.state.succeeded", comment: "")
+        case .failed: return NSLocalizedString("download.state.failed", comment: "")
+        case .interrupted: return NSLocalizedString("download.state.interrupted", comment: "")
+        }
+    }
+
+    // MARK: 下载完成
+
+    private var finishedList: some View {
+        Group {
+            if store.items.isEmpty {
+                VStack(spacing: 14) {
+                    Image(systemName: "square.and.arrow.down.on.square")
+                        .font(.system(size: 52, weight: .light))
+                        .foregroundStyle(Color.beansComment.opacity(0.6))
+                    Text("还没有下载的歌曲")
+                        .font(BeansFont.appFont(17, .semibold))
+                        .foregroundStyle(Color.beansLabel)
+                    Text("下载完成后可在这里直接点击播放（无需网络）、分享或删除。")
+                        .font(BeansFont.appFont(13))
+                        .foregroundStyle(Color.beansComment)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 40)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        summaryBar
+                        ForEach(store.items) { track in
+                            trackRow(track)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 40)
+                }
+                .beansScrollIndicatorsHidden()
+            }
+        }
     }
 
     private var summaryBar: some View {
@@ -280,6 +589,13 @@ struct DownloadLibraryView: View {
             Text("占用 \(store.formattedTotalSize)")
                 .font(BeansFont.appFont(12))
                 .foregroundStyle(Color.beansComment)
+            Button {
+                playAll()
+            } label: {
+                Label(NSLocalizedString("download.playAll", comment: ""), systemImage: "play.fill")
+                    .font(BeansFont.appFont(12, .semibold))
+            }
+            .buttonStyle(.borderless)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -315,6 +631,12 @@ struct DownloadLibraryView: View {
 
             Menu {
                 Button {
+                    play(track)
+                    BeansHaptics.tap()
+                } label: {
+                    Label(NSLocalizedString("download.play", comment: ""), systemImage: "play.fill")
+                }
+                Button {
                     shareItem = ShareFileItem(url: track.fileURL)
                     BeansHaptics.tap()
                 } label: {
@@ -339,5 +661,31 @@ struct DownloadLibraryView: View {
         .background {
             BeansGlass(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
+        .contentShape(Rectangle())
+        // v3.3.9：点击整行直接播放本地文件，断网也能听。
+        .onTapGesture { play(track) }
+    }
+
+    // MARK: 离线播放
+
+    private func play(_ track: DownloadedTrack) {
+        guard track.exists else {
+            ToastCenter.shared.show("文件已不存在，请重新下载")
+            store.refresh()
+            return
+        }
+        player.play(songs: [track.asSong()], startAt: 0)
+        dismiss()
+    }
+
+    private func playAll() {
+        let songs = store.items.filter(\.exists).map { $0.asSong() }
+        guard !songs.isEmpty else {
+            ToastCenter.shared.show("没有可播放的本地文件")
+            return
+        }
+        // 已下载曲目整体作为播放队列，可上一首 / 下一首连续离线听。
+        player.play(songs: songs, startAt: 0)
+        dismiss()
     }
 }

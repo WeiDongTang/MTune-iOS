@@ -463,6 +463,8 @@ struct ProfileView: View {
         .sheet(isPresented: $showDownloadLibrary) {
             DownloadLibraryView()
                 .environmentObject(theme)
+                // v3.3.9：下载管理页可直接播放本地文件，需要播放器环境对象。
+                .environmentObject(player)
         }
         .sheet(isPresented: $showAvatarPicker) {
             AvatarMediaPicker { selection in
@@ -915,7 +917,7 @@ struct ProfileView: View {
                 }
                 // 「账号与登录」已由下方设置区的 accountSection 提供，且此前
                 // 这一格因 ProfileView 未挂 sheet 而点击无效，故移除重复项。
-                featureCell(icon: "square.and.arrow.down.on.square", title: "下载管理", subtitle: NSLocalizedString("查看、分享或删除已下载的歌曲", comment: "")) {
+                featureCell(icon: "square.and.arrow.down.on.square", title: "下载管理", subtitle: NSLocalizedString("查看下载进度、离线播放、分享或删除", comment: "")) {
                     showDownloadLibrary = true
                 }
             }

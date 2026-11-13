@@ -3,7 +3,7 @@
 - 修复 Bug → `MARKETING_VERSION` +0.0.1（例：3.0.0 → 3.0.1）。
 - 新增功能 → +0.1 并清空补丁位（例：3.0.1 上新增功能 → 3.1）。
 - 每次构建同步递增 `CURRENT_PROJECT_VERSION`（内部构建号 build number）。
-- 当前版本：**3.3.8（build 13）**。
+- 当前版本：**3.3.9（build 14）**。
 - 版本号在 `project.yml` 的 `targets.MTune.settings.base` 中手动维护；CI 不自动改版本号，只按约定读取。
 
 ## 构建与产物
@@ -17,3 +17,5 @@
 - Bundle ID：`cn.mtune.ios.sideload`；最低部署目标：`16.0`。
 - 工程名 / target / scheme / `.app` 目录 / 可执行文件统一为 `MTune`，改动命名时需同步更新工作流里的产物路径校验。
 - 更新日志维护在 `CHANGELOG.md`，发布时正文写明「新增功能」与「修复内容」。
+- v3.3.9 起下载任务清单持久化在 App 内 `Documents/MTuneDownloads/tasks.json`（与 `index.json` 并列），
+  不由 CI 生成、不进 Release；音频与侧车封面同样只存在用户设备上。

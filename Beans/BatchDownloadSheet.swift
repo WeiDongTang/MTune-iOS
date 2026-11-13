@@ -38,7 +38,7 @@ struct BatchDownloadSheet: View {
                             Text("下载 \(uniqueSongCount) 首歌曲")
                                 .font(BeansFont.appFont(16, .semibold))
                                 .foregroundStyle(Color.beansLabel)
-                            Text("按顺序下载并保存在本地，可在完成后一次性分享")
+                            Text("按顺序保存在本地；关闭本页仍会继续下载，可到「我的 → 下载管理 → 正在下载」查看进度")
                                 .font(BeansFont.appFont(12))
                                 .foregroundStyle(Color.beansComment)
                         }
@@ -142,11 +142,8 @@ struct BatchDownloadSheet: View {
         .sheet(isPresented: $showShareSheet) {
             ShareSheet(items: downloader.downloadedFiles)
         }
-        .onDisappear {
-            if downloader.isDownloading {
-                downloader.cancel()
-            }
-        }
+        // v3.3.9：关闭本页不再取消下载。任务由单例队列持有，
+        // 进度与状态统一到「我的 → 下载管理 → 正在下载」。
         .modifier(BeansSheetModifier(detents: [.medium, .large], dragIndicator: true))
     }
 }

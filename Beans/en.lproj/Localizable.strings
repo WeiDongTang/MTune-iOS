@@ -1048,3 +1048,26 @@
 "心动模式暂时不可用" = "Heartbeat Mode is unavailable right now";
 "已开启心动模式" = "Heartbeat Mode started";
 "心动模式加载失败" = "Failed to load Heartbeat Mode";
+
+// v3.3.9 · 下载管理（正在下载 / 下载完成 / 离线播放）
+"download.section.active" = "Downloading";
+"download.section.finished" = "Downloaded";
+"download.close" = "Close";
+"download.deleteAll" = "Delete All";
+"download.clearTasks" = "Clear Tasks";
+"download.active.empty" = "No active downloads";
+"download.active.emptyHint" = "Single or batch downloads appear here with progress and retry options.";
+"download.retryAll" = "Retry All";
+"download.retry" = "Retry";
+"download.origin.batch" = "Batch";
+"download.origin.single" = "Single";
+"download.resolving" = "Resolving source…";
+"download.state.queued" = "Queued";
+"download.state.downloading" = "Downloading";
+"download.state.succeeded" = "Done";
+"download.state.failed" = "Failed";
+"download.state.interrupted" = "Interrupted";
+"download.playAll" = "Play All";
+"download.play" = "Play";
+"download.downloading" = "Downloading";
+"查看下载进度、离线播放、分享或删除" = "Download progress, offline playback, share or delete";

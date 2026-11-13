@@ -1043,3 +1043,26 @@
 "心动模式暂时不可用" = "心动模式暂时不可用";
 "已开启心动模式" = "已开启心动模式";
 "心动模式加载失败" = "心动模式加载失败";
+
+// v3.3.9 · 下载管理（正在下载 / 下载完成 / 离线播放）
+"download.section.active" = "正在下载";
+"download.section.finished" = "下载完成";
+"download.close" = "关闭";
+"download.deleteAll" = "全部删除";
+"download.clearTasks" = "清空任务";
+"download.active.empty" = "当前没有下载任务";
+"download.active.emptyHint" = "单曲或批量下载开始后，排队中和进行中的任务会显示在这里，可查看进度与重试。";
+"download.retryAll" = "全部重试";
+"download.retry" = "重试";
+"download.origin.batch" = "批量";
+"download.origin.single" = "单曲";
+"download.resolving" = "正在获取歌曲…";
+"download.state.queued" = "排队中";
+"download.state.downloading" = "下载中";
+"download.state.succeeded" = "已完成";
+"download.state.failed" = "失败";
+"download.state.interrupted" = "已中断";
+"download.playAll" = "播放全部";
+"download.play" = "播放";
+"download.downloading" = "下载中";
+"查看下载进度、离线播放、分享或删除" = "查看下载进度、离线播放、分享或删除";

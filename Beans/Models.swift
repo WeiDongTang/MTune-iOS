@@ -257,6 +257,10 @@ struct Song: Identifiable, Hashable, Codable {
     /// 群晖 NAS 曲目引用（nil = 在线平台歌曲）。随 Song 一起持久化，
     /// 让群晖曲目能复用 Beans 全部播放 UI；解析在 PlayerManager.loadCurrent 最前面拦截。
     let nasItem: NASItem?
+    /// v3.3.9：已下载歌曲的本地音频文件（file://）。非 nil 时 PlayerManager
+    /// 直接用它建 AVPlayerItem，完全不触网，实现离线播放；下载管理页据此构造 Song。
+    /// 可选字段 + decodeIfPresent，旧收藏 / 播放队列缓存可无缝解码。
+    let localFileURL: URL?
 
     var formattedDuration: String {
         let total = max(0, Int(duration))
@@ -290,6 +294,9 @@ struct Song: Identifiable, Hashable, Codable {
 
     /// 跨平台唯一标识（避免网易云与 QQ 音乐歌曲 id 撞车）
     var identityKey: String {
+        // v3.3.9：本地文件以文件名独立标识，避免与原平台同名歌曲撞车；
+        // 也让「播放全部」构造的离线队列与在线队列互不干扰。
+        if let localFileURL { return "local-\(localFileURL.lastPathComponent)" }
         switch source {
         case .qq: return "qq-\(id)"
         case .kugou: return "kugou-\(id)"
@@ -321,7 +328,7 @@ struct Song: Identifiable, Hashable, Codable {
         }
     }
 
-    init(id: Int, name: String, artists: String, album: String, coverURL: URL?, duration: TimeInterval, source: SongSource = .netease, qqMid: String? = nil, qqMediaMid: String? = nil, kugouHash: String? = nil, kugouAlbumAudioId: String? = nil, kugouAlbumId: String? = nil, kugouQualityHashes: [String: String]? = nil, miguCopyrightId: String? = nil, miguLyricURL: URL? = nil, qishuiID: String? = nil, bilibiliID: String? = nil, fee: Int = 0, nasItem: NASItem? = nil) {
+    init(id: Int, name: String, artists: String, album: String, coverURL: URL?, duration: TimeInterval, source: SongSource = .netease, qqMid: String? = nil, qqMediaMid: String? = nil, kugouHash: String? = nil, kugouAlbumAudioId: String? = nil, kugouAlbumId: String? = nil, kugouQualityHashes: [String: String]? = nil, miguCopyrightId: String? = nil, miguLyricURL: URL? = nil, qishuiID: String? = nil, bilibiliID: String? = nil, fee: Int = 0, nasItem: NASItem? = nil, localFileURL: URL? = nil) {
         self.id = id
         self.name = name
         self.artists = artists
@@ -341,6 +348,7 @@ struct Song: Identifiable, Hashable, Codable {
         self.bilibiliID = bilibiliID
         self.fee = fee
         self.nasItem = nasItem
+        self.localFileURL = localFileURL
     }
 
     init?(json: [String: Any]) {
@@ -376,9 +384,10 @@ struct Song: Identifiable, Hashable, Codable {
         bilibiliID = nil
         fee = json["fee"] as? Int ?? 0
         nasItem = nil
+        localFileURL = nil
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, artists, album, coverURL, duration, source, qqMid, qqMediaMid, kugouHash, kugouAlbumAudioId, kugouAlbumId, kugouQualityHashes, miguCopyrightId, miguLyricURL, qishuiID, bilibiliID, fee, nasItem }
+    private enum CodingKeys: String, CodingKey { case id, name, artists, album, coverURL, duration, source, qqMid, qqMediaMid, kugouHash, kugouAlbumAudioId, kugouAlbumId, kugouQualityHashes, miguCopyrightId, miguLyricURL, qishuiID, bilibiliID, fee, nasItem, localFileURL }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -401,6 +410,7 @@ struct Song: Identifiable, Hashable, Codable {
         bilibiliID = try c.decodeIfPresent(String.self, forKey: .bilibiliID)
         fee = try c.decodeIfPresent(Int.self, forKey: .fee) ?? 0
         nasItem = try c.decodeIfPresent(NASItem.self, forKey: .nasItem)
+        localFileURL = try c.decodeIfPresent(URL.self, forKey: .localFileURL)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -424,6 +434,7 @@ struct Song: Identifiable, Hashable, Codable {
         try c.encodeIfPresent(bilibiliID, forKey: .bilibiliID)
         try c.encode(fee, forKey: .fee)
         try c.encodeIfPresent(nasItem, forKey: .nasItem)
+        try c.encodeIfPresent(localFileURL, forKey: .localFileURL)
     }
 }
 

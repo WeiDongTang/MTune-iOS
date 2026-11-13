@@ -94,21 +94,33 @@ final class DownloadManager: ObservableObject {
     func download(
         song: Song,
         quality: DownloadQuality,
-        destinationDirectory: URL? = nil
+        destinationDirectory: URL? = nil,
+        origin: DownloadTaskOrigin = .single
     ) async -> Result<DownloadResult, Error> {
         let progressKey = song.identityKey
         guard songProgress[progressKey] == nil else {
             return .failure(NetEaseError.unknown("这首歌正在下载"))
         }
+        DownloadTaskCenter.shared.begin(song: song, quality: quality, origin: origin)
         progressOrder.append(progressKey)
         songProgress[progressKey] = SongDownloadProgress(title: song.name, fractionCompleted: nil)
+        var didSucceed = false
+        let chain = quality.fallbackChain
+        var lastError: Error = NetEaseError.unknown("下载失败")
         defer {
             transferTokens.removeValue(forKey: progressKey)
             progressOrder.removeAll { $0 == progressKey }
             songProgress.removeValue(forKey: progressKey)
+            // v3.3.9：结果统一回写任务表，供「下载管理 → 正在下载」展示；
+            // 成功态在成功分支写入（需要 fileName），这里只处理未完成的情况。
+            if !didSucceed {
+                if Task.isCancelled || lastError is CancellationError {
+                    DownloadTaskCenter.shared.interrupt(id: progressKey, reason: "下载已中断，可重试")
+                } else {
+                    DownloadTaskCenter.shared.fail(id: progressKey, reason: lastError.localizedDescription)
+                }
+            }
         }
-        let chain = quality.fallbackChain
-        var lastError: Error = NetEaseError.unknown("下载失败")
         BeansLogger.shared.log(
             "下载开始：\(song.name) 平台=\(song.source.rawValue) 请求音质=\(quality.rawValue)",
             level: .info
@@ -141,6 +153,7 @@ final class DownloadManager: ObservableObject {
                     if self.songProgress[progressKey] != next {
                         self.songProgress[progressKey] = next
                     }
+                    DownloadTaskCenter.shared.setProgress(id: progressKey, fraction: progress)
                 }
                 let (downloaded, downloadResponse) = try await transfer.download(for: request)
                 transferTokens.removeValue(forKey: progressKey)
@@ -197,6 +210,16 @@ final class DownloadManager: ObservableObject {
             )
             // 登记到下载管理（歌名 / 艺人 / 音质 / 文件大小），供查看、分享、删除
             DownloadLibraryStore.shared.register(url: dest, song: song, quality: actualQuality)
+            didSucceed = true
+            DownloadTaskCenter.shared.succeed(id: progressKey, fileName: dest.lastPathComponent)
+            // v3.3.9：尽力把在线封面落成侧车文件，离线播放时也能显示封面。
+            // 后台异步、失败静默，绝不阻塞批量队列的下一首。
+            if let coverURL = song.coverURL {
+                Task { @MainActor in
+                    await DownloadLibraryStore.shared.attachCover(
+                        for: dest.lastPathComponent, remoteURL: coverURL)
+                }
+            }
             return .success(
                 DownloadResult(
                     url: dest,
@@ -556,6 +579,8 @@ final class BatchDownloadManager: ObservableObject {
         guard !isDownloading else { return }
         let uniqueSongs = unique(songs)
         guard !uniqueSongs.isEmpty else { return }
+        // v3.3.9：整批先登记为「排队中」，关闭页面后用户仍能在下载管理里看到任务。
+        DownloadTaskCenter.shared.enqueue(songs: uniqueSongs, quality: quality, origin: .batch)
 
         totalCount = uniqueSongs.count
         completedCount = 0
@@ -588,7 +613,8 @@ final class BatchDownloadManager: ObservableObject {
                 let result = await DownloadManager.shared.download(
                     song: song,
                     quality: quality,
-                    destinationDirectory: directory
+                    destinationDirectory: directory,
+                    origin: .batch
                 )
 
                 guard !Task.isCancelled else { break }
@@ -618,6 +644,9 @@ final class BatchDownloadManager: ObservableObject {
     func cancel() {
         guard isDownloading else { return }
         downloadTask?.cancel()
+        // 已开始的那首会由 download() 的 defer 标为「已中断」；
+        // 还没轮到的排队任务在这里统一标记，方便在下载管理里批量重试。
+        DownloadTaskCenter.shared.interruptQueued()
     }
 
     private func unique(_ songs: [Song]) -> [Song] {

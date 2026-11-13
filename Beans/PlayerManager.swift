@@ -848,6 +848,14 @@ final class PlayerManager: NSObject, ObservableObject {
         pushHistory(song)
         savePersistedPlaybackState()
         Task {
+            // v3.3.9：已下载歌曲直接用 file:// 播放，完全不触网、不解析音源、
+            // 不做 VIP / 跨平台回退判定，断网也能听。必须放在 NAS 与在线链之前。
+            if let localURL = song.localFileURL {
+                await self.loadLocalPlayback(
+                    song: song, url: localURL,
+                    generation: generation, resumeAt: initialProgress)
+                return
+            }
             // 群晖 NAS 曲目：独立于在线平台/第三方音源解析链，直接换取带鉴权的播放地址。
             // 放在最前面可避免 NAS 歌曲落入 netease 官方解析、VIP 判定与跨平台回退逻辑。
             if let nasItem = song.nasItem {
@@ -1044,6 +1052,42 @@ final class PlayerManager: NSObject, ObservableObject {
                 )
                 self.finishUnrecoverablePlaybackFailure(
                     song: song, reason: error.localizedDescription, message: msg)
+            }
+        }
+    }
+
+    /// v3.3.9：离线播放。已下载曲目登记时 duration 记 0（文件时长未知），
+    /// 这里用 file:// 直接建 item，并从文件异步读取真实时长补全进度分母。
+    /// 封面走下载时落盘的侧车 file://（Song.coverURL），复用 v3.3.6 已验证的
+    /// 本地封面同步直读链路，无需额外读取内嵌 artwork，断网也能显示。
+    private func loadLocalPlayback(song: Song, url: URL,
+                                   generation: Int, resumeAt: Double) async {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            await MainActor.run {
+                guard generation == self.loadGeneration else { return }
+                self.isBuffering = false
+                self.isPlaying = false
+                self.loadFailed = true
+                self.finishUnrecoverablePlaybackFailure(
+                    song: song, reason: "本地文件不存在",
+                    message: "本地文件已不存在，可能已在下载管理中删除，请重新下载。")
+            }
+            return
+        }
+        await MainActor.run {
+            guard generation == self.loadGeneration else { return }
+            self.setupPlayer(url: url, resumeAt: resumeAt)
+        }
+        let asset = AVURLAsset(url: url)
+        if let duration = try? await asset.load(.duration) {
+            let seconds = duration.seconds
+            await MainActor.run {
+                guard generation == self.loadGeneration,
+                      self.currentSong?.identityKey == song.identityKey else { return }
+                if seconds.isFinite, seconds > 0, abs(seconds - self.duration) > 0.25 {
+                    self.duration = seconds
+                    self.updateNowPlaying()
+                }
             }
         }
     }
@@ -1507,6 +1551,16 @@ final class PlayerManager: NSObject, ObservableObject {
                         message: "NAS 播放失败：\(detail)。请展开 NAS 曲库的「连接诊断」确认通道，或重新扫描后再试。")
                     return
                 }
+                // v3.3.9：本地文件加载失败直接给出真实原因，不进入音质降级 /
+                // 第三方重试 / 跨平台回退链（已由 attemptCrossPlatformFallback 兜住）。
+                if loadedSong.localFileURL != nil {
+                    let detail = (item.error as NSError?)?.localizedDescription
+                        ?? "AVPlayerItem 加载失败"
+                    self.finishUnrecoverablePlaybackFailure(
+                        song: loadedSong, reason: detail,
+                        message: "本地文件无法播放：\(detail)。文件可能已损坏或格式不受支持，请在下载管理中删除后重新下载。")
+                    return
+                }
                 if self.retryBilibiliIfNeeded(failedURL: url) { return }
                 if isThirdParty && self.retryThirdPartyIfNeeded(excludingHost: url.host) { return }
                 if !isThirdParty && self.retryQQOfficialIfNeeded() { return }
@@ -1789,6 +1843,9 @@ final class PlayerManager: NSObject, ObservableObject {
         // NAS 曲目借用 .netease 作为 SongSource，但它是本地/局域网资源，
         // 去在线平台搜同名歌只会误导用户。所有失败链（加载失败 / 长时间未响应 / 播放中断）都在这里兜住。
         guard song.nasItem == nil else { return false }
+        // v3.3.9：本地已下载文件没有「换平台」语义，失败应直接提示文件问题，
+        // 否则会像早期 NAS 曲目一样被替换成在线同名歌。
+        guard song.localFileURL == nil else { return false }
         // General Bilibili videos are not music catalog recordings; searching
         // other platforms by a video's title/UP name can play unrelated content.
         guard song.source != .bilibili else { return false }

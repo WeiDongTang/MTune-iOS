@@ -1881,30 +1881,17 @@ struct ToastView: View {
         let _ = theme.accent
         Group {
             if let progress = downloads.visibleProgress {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .foregroundStyle(Color.beansAmber)
-                        Text("正在下载：\(progress.title)")
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: 8)
-                        if let fraction = progress.fractionCompleted {
-                            Text("\(Int((fraction * 100).rounded()))%")
-                                .monospacedDigit()
-                        } else {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                    }
-                    .font(BeansFont.appFont(13, .medium))
-                    .foregroundStyle(Color.beansLabel)
-
-                    if let fraction = progress.fractionCompleted {
-                        ProgressView(value: fraction)
-                            .tint(Color.beansAmber)
-                    }
+                // v3.3.9：单曲下载只做「《歌名》下载中」提示，不再占用页面
+                // 显示进度条与百分比；真实进度统一到「下载管理 → 正在下载」。
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(Color.beansAmber)
+                    Text("《\(progress.title)》下载中")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
+                .font(BeansFont.appFont(13, .medium))
+                .foregroundStyle(Color.beansLabel)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .frame(maxWidth: 340)

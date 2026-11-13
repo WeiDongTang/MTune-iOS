@@ -2,7 +2,7 @@
 
 > 一款可自托管的 iOS 音乐播放器：把**群晖 / 飞牛 NAS**里的音乐、以及**第三方音源**，收进同一个播放器。
 > 基于 MIT 许可的开源播放器项目重构，**最低支持 iOS 16**，适配 iPad 大屏与 CarPlay。
-> 当前版本 **3.3.8（build 13）**。
+> 当前版本 **3.3.9（build 14）**。
 
 MTune 面向「音乐主要存在自家 NAS 里」的用户：装上就能连 NAS 播放，也能按需接入第三方音源、下载到本地。
 v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（设备注册、反馈、公告与汽水音乐解析），
@@ -19,7 +19,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | **群晖三通道** | Audio Station（曲库/封面/歌词更全）/ WebDAV + File Station（官方 API 最稳）/ 自动探测降级；DSM 私有接口报错时自动回退 |
 | **成熟通用协议** | OpenSubsonic 用标准 `u/t/s/v/c/f` 认证（MD5 token，可选明文），`ping / search3 / getArtists / getAlbum / stream / getCoverArt` 全覆盖 |
 | **第三方音源** | LX Music 自定义音源脚本（仅换链）+ 可配置在线搜索 Provider；支持自定义源管理与音质选择 |
-| **下载与管理** | 音质可选，直链 TTL 失效自动重解析；**下载完成不自动弹出分享面板**，文件统一保存到 `Documents/MTuneDownloads` 并登记到「我的 → 下载管理」，在该页面统一查看 / 分享 / 删除 / 清空 |
+| **下载与管理** | 音质可选，直链 TTL 失效自动重解析；**下载完成不自动弹出分享面板**，文件统一保存到 `Documents/MTuneDownloads` 并登记到「我的 → 下载管理」；**v3.3.9 起分「正在下载 / 下载完成」两段**，批量下载关闭页面仍继续、单曲任务同样可见，已下载歌曲可点击直接离线播放 |
 | **完整播放体验** | 专门播放页、可拖动 mini 播放条、队列、锁屏/控制中心、倍速、收藏、CarPlay |
 | **主题与外观** | 明/暗/跟随系统、动态壁纸、深色红调 UI、单音符霓虹渐变 App 图标（现代简约扁平） |
 | **iPad / CarPlay** | iPad 侧边栏三栏布局、横竖屏；CarPlay 模板 |
@@ -36,7 +36,7 @@ v3.3 起默认连接一个**可选的自建后端** `https://mtune.naeeo.com`（
 | 产物 | **未签名 IPA**（`CODE_SIGNING_ALLOWED=NO`），需 AltStore / Sideloadly 等免费签名重签后安装 |
 | Bundle ID | `cn.mtune.ios.sideload` |
 | 工程 / target / scheme / 产物 | 统一为 `MTune`（`MTune.xcodeproj` / `MTune.app` / `CFBundleName=MTune` / `MTune-unsigned.ipa`） |
-| 当前版本 | **3.3.8（build 13）** |
+| 当前版本 | **3.3.9（build 14）** |
 
 ### 安装
 
@@ -136,6 +136,14 @@ NAS 曲目挂在 `Song.nasItem` 可选字段上，复用全部播放 UI（播放
 因 iOS 系统锁屏不开放逐字歌词、Now Playing 也不支持歌词字段，用可覆盖的本地通知与车机 AVRCP 标题字段替代，
 最低系统仍 iOS 16、不含灵动岛；③ NAS 曲库首次打开即自动执行轻量通道探测（与整库扫描解耦、按连接指纹去重），
 不必再手动点刷新图标。
+
+**v3.3.9 下载与离线**：批量下载改为应用内后台队列，关闭批量下载页面仍继续下载；新建
+`DownloadTaskCenter` 统一登记单曲 / 批量任务（排队中 / 下载中 / 失败 / 中断，持久化到 `tasks.json`，
+重启后可手动重试），「我的 → 下载管理」分「正在下载 / 下载完成」两段，进度条与百分比收敛到前者。
+单曲下载时页面浮层与歌曲行内改显「《歌名》下载中」文字，两处数据源独立，不影响下载管理里的进度条。
+下载完成的歌曲点击整行直接播放本地文件（`Song.localFileURL` → `loadCurrent` 短路到 `file://`），
+支持「播放全部」离线连播、真实时长与离线侧车封面；本地文件失败直接提示损坏 / 删除重下，不再误触
+跨平台回退。最低系统仍 iOS 16，未引入系统级后台会话权限。
 
 歌词按用户选择的「**本地优先 + 在线兜底**」：`PlayerView` 与 `MiniPlayerView` 对 `nasItem`
 短路到 `NASLyricsProvider`（独立 `nas:` 缓存键）。对照 primuse 核对后确认
