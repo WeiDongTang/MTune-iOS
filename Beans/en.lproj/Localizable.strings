@@ -1071,3 +1071,9 @@
 "download.play" = "Play";
 "download.downloading" = "Downloading";
 "查看下载进度、离线播放、分享或删除" = "Download progress, offline playback, share or delete";
+
+// v3.3.10：下载管理左滑操作
+"download.swipe.delete" = "Delete";
+"download.swipe.share" = "Share";
+"download.swipe.remove" = "Remove";
+"download.deleted" = "Deleted";

@@ -1066,3 +1066,9 @@
 "download.play" = "播放";
 "download.downloading" = "下载中";
 "查看下载进度、离线播放、分享或删除" = "查看下载进度、离线播放、分享或删除";
+
+// v3.3.10：下载管理左滑操作
+"download.swipe.delete" = "删除";
+"download.swipe.share" = "分享";
+"download.swipe.remove" = "移除";
+"download.deleted" = "已删除";

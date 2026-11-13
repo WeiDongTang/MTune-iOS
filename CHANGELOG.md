@@ -1,5 +1,45 @@
 # MTune 更新日志
 
+## 3.3.10 (build 15)（2026-11-13）
+
+**本版三件事**：修复下载完成列表点击「⋯」直接播放的交互 bug；「正在下载 / 下载完成」两段列表都补上标准左滑删除等操作；重新梳理 App 内更新日志，只保留功能更新与问题修复。最低系统仍 iOS 16.0，Server 端无需重新部署。
+
+### 一、修复「⋯」按钮点击直接播放
+
+`DownloadLibraryView.trackRow` 旧实现把 `.contentShape(Rectangle())` 与 `.onTapGesture { play(track) }` 加在最外层 `HStack` 上，覆盖到了右侧 `Menu` 的 label。SwiftUI 手势竞争下，普通点击三点被整行 tap 抢走变成播放，只有长按才轮到 Menu 弹出。
+
+改为把「点击播放」收敛到左侧信息区的 `Button`（`.buttonStyle(.plain)` + `contentShape(Rectangle())`），右侧 `Menu` 独立成兄弟视图：
+
+| 点击位置 | 行为 |
+|---|---|
+| 歌曲行左侧（封面 / 歌名 / 信息 / 空白） | 直接播放本地文件 |
+| 右侧「⋯」按钮 | 弹出操作菜单（播放 / 分享 / 删除） |
+
+菜单三项保留不变；菜单内与左滑里的「分享」「删除」文案一并改走本地化键。
+
+### 二、两段列表左滑操作
+
+`.swipeActions` 只在 `List` 行内生效，而 v3.3.9 两个列表都是 `ScrollView + LazyVStack`，因此旧版加滑动操作也不会出现。按项目里 `LocalMusicSection` / `QueueView` 的既有写法统一改为 `List`：
+
+- `.listStyle(.plain)` + `.beansScrollContentBackgroundHidden()` + `.beansScrollIndicatorsHidden()`；
+- 每行 `.listRowBackground(Color.clear)` / `.listRowSeparator(.hidden)` / `.listRowInsets(rowInsets)`，保留原 `BeansGlass` 圆角卡片与 16pt 左右留白；
+- `summaryBar`、失败重试横幅、底部留白作为普通行一并处理。
+
+新增操作（均 `allowsFullSwipe: false`，避免误删文件）：
+
+| 分段 | 左滑操作 |
+|---|---|
+| 下载完成 | 分享（`Color.beansAmber`）、删除（destructive） |
+| 正在下载 | 失败 / 中断时多一个「重试」；移除任务（destructive） |
+
+右侧原有的「⋯」菜单、行内重试 / 移除按钮保持不变，左滑是并列的快捷入口。中英各新增 4 个文案键（`download.swipe.delete / share / remove`、`download.deleted`）。
+
+### 三、重新梳理 App 内更新日志
+
+`UpdateChecker.fetchLatest()` 抛错、`fetchHistory()` 返回空，远程日志链路早已停用，App 内「更新日志 / 更新说明」显示的全部是 `Beans/Changelog.swift` 里的 `ChangelogStore.logs`。旧文案混入了大量与 App 功能无关的内容：CI 双轨发布 / `--clobber` / GitHub Releases / 未签名 IPA、primuse / SYNO / sidecar / `file://` / `localFileURL` / 会话错误码等实现细节、「根因是…」「仅改…」「不改动…」「顺带修掉死参数」等分析与改动范围声明、开源来源 / Docker 部署 / 开发指南等。
+
+按「只保留 App 本身功能更新与变更」重写全部 13 条历史记录，并新增 v3.3.10，共 14 条；保留 `VersionLog` 结构与全部版本号。构建、发布、接口实现等信息仍完整保留在仓库 `CHANGELOG.md`，仅不进入 App 界面。顺带修正 `fetchRemoteLatest` 上方一句已过时的注释。
+
 ## 3.3.9 (build 14)（2026-11-13）
 
 **本版三件事**：批量下载改为应用内后台队列；下载管理分「正在下载 / 下载完成」两段并把进度收敛到前者；下载完成的歌曲点击直接播放本地文件，实现真正的离线播放。单曲下载时页面上的进度条改为「《歌名》下载中」文字提示。最低系统仍 iOS 16.0，未新增系统级后台会话权限或 Widget Extension，Server 端无需重新部署。

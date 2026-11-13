@@ -359,6 +359,11 @@ struct DownloadLibraryView: View {
         }
     }
 
+    /// List 行左右留白，与改造前的 .padding(.horizontal, 16) 对齐。
+    private var rowInsets: EdgeInsets {
+        EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+    }
+
     private var activeTabTitle: String {
         let count = tasks.activeTasks.count
         return count > 0 ? "\(DownloadSection.active.title) (\(count))" : DownloadSection.active.title
@@ -389,40 +394,53 @@ struct DownloadLibraryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if !tasks.retryableTasks.isEmpty {
-                            HStack(spacing: 10) {
-                                Image(systemName: "exclamationmark.triangle")
-                                    .foregroundStyle(Color.beansAmber)
-                                Text("\(tasks.retryableTasks.count) 项失败或中断")
-                                    .font(BeansFont.appFont(12, .medium))
-                                    .foregroundStyle(Color.beansLabel)
-                                Spacer()
-                                Button(NSLocalizedString("download.retryAll", comment: "")) {
-                                    tasks.retryAllFailed()
-                                }
-                                .font(BeansFont.appFont(12, .semibold))
-                                .buttonStyle(.borderless)
-                                .disabled(tasks.isRetrying)
+                // v3.3.10：改回 List —— .swipeActions 只在 List 行内生效，
+                // 原先的滚动列表下左滑操作不会出现。
+                List {
+                    if !tasks.retryableTasks.isEmpty {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .foregroundStyle(Color.beansAmber)
+                            Text("\(tasks.retryableTasks.count) 项失败或中断")
+                                .font(BeansFont.appFont(12, .medium))
+                                .foregroundStyle(Color.beansLabel)
+                            Spacer()
+                            Button(NSLocalizedString("download.retryAll", comment: "")) {
+                                tasks.retryAllFailed()
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background {
-                                BeansGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
+                            .font(BeansFont.appFont(12, .semibold))
+                            .buttonStyle(.borderless)
+                            .disabled(tasks.isRetrying)
                         }
-                        ForEach(tasks.activeTasks) { task in
-                            activeRow(task)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background {
+                            BeansGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(rowInsets)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 40)
+                    ForEach(tasks.activeTasks) { task in
+                        activeRow(task)
+                    }
+                    listBottomSpacer
                 }
+                .listStyle(.plain)
+                .beansScrollContentBackgroundHidden()
                 .beansScrollIndicatorsHidden()
+                .padding(.top, 4)
             }
         }
+    }
+
+    /// 列表底部留白，避免最后一行贴着屏幕底边（沿用改造前的 40pt 余量）。
+    private var listBottomSpacer: some View {
+        Color.clear
+            .frame(height: 24)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
     }
 
     private func activeRow(_ task: DownloadTaskRecord) -> some View {
@@ -510,6 +528,25 @@ struct DownloadLibraryView: View {
         .background {
             BeansGlass(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(rowInsets)
+        // v3.3.10：正在下载的任务也支持左滑移除；失败 / 中断可直接左滑重试。
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if task.state == .failed || task.state == .interrupted {
+                Button {
+                    tasks.retry(ids: [task.id])
+                } label: {
+                    Label(NSLocalizedString("download.retry", comment: ""), systemImage: "arrow.clockwise")
+                }
+                .tint(Color.beansAmber)
+            }
+            Button(role: .destructive) {
+                tasks.remove(id: task.id)
+            } label: {
+                Label(NSLocalizedString("download.swipe.remove", comment: ""), systemImage: "trash")
+            }
+        }
     }
 
     private func activeIcon(for state: DownloadTaskState) -> String {
@@ -561,18 +598,18 @@ struct DownloadLibraryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        summaryBar
-                        ForEach(store.items) { track in
-                            trackRow(track)
-                        }
+                // v3.3.10：同 activeList，改用 List 以支持标准左滑操作。
+                List {
+                    summaryBar
+                    ForEach(store.items) { track in
+                        trackRow(track)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 40)
+                    listBottomSpacer
                 }
+                .listStyle(.plain)
+                .beansScrollContentBackgroundHidden()
                 .beansScrollIndicatorsHidden()
+                .padding(.top, 4)
             }
         }
     }
@@ -602,32 +639,46 @@ struct DownloadLibraryView: View {
         .background {
             BeansGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(rowInsets)
     }
 
     private func trackRow(_ track: DownloadedTrack) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "music.note")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.beansAmber)
-                .frame(width: 34, height: 34)
-                .background(Color.beansGlassFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            // v3.3.10：把「点击播放」收敛到左侧信息按钮，与右侧三点菜单各自独立。
+            // 旧实现把 .onTapGesture 加在最外层 HStack 上并 contentShape(Rectangle())，
+            // 会抢走 Menu 的点击 —— 点三点变成播放、要长按才弹菜单。
+            Button {
+                play(track)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.beansAmber)
+                        .frame(width: 34, height: 34)
+                        .background(Color.beansGlassFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.title)
-                    .font(BeansFont.appFont(14, .semibold))
-                    .foregroundStyle(Color.beansLabel)
-                    .lineLimit(1)
-                Text(track.artist.isEmpty ? track.fileName : track.artist)
-                    .font(BeansFont.appFont(11))
-                    .foregroundStyle(Color.beansComment)
-                    .lineLimit(1)
-                Text("\(track.quality) · \(track.formattedSize) · \(track.formattedDate)")
-                    .font(BeansFont.appFont(10.5))
-                    .foregroundStyle(Color.beansComment.opacity(0.8))
-                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.title)
+                            .font(BeansFont.appFont(14, .semibold))
+                            .foregroundStyle(Color.beansLabel)
+                            .lineLimit(1)
+                        Text(track.artist.isEmpty ? track.fileName : track.artist)
+                            .font(BeansFont.appFont(11))
+                            .foregroundStyle(Color.beansComment)
+                            .lineLimit(1)
+                        Text("\(track.quality) · \(track.formattedSize) · \(track.formattedDate)")
+                            .font(BeansFont.appFont(10.5))
+                            .foregroundStyle(Color.beansComment.opacity(0.8))
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
             }
-
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
 
             Menu {
                 Button {
@@ -640,14 +691,14 @@ struct DownloadLibraryView: View {
                     shareItem = ShareFileItem(url: track.fileURL)
                     BeansHaptics.tap()
                 } label: {
-                    Label("分享", systemImage: "square.and.arrow.up")
+                    Label(NSLocalizedString("download.swipe.share", comment: ""), systemImage: "square.and.arrow.up")
                 }
                 Button(role: .destructive) {
                     store.delete(track)
                     BeansHaptics.success()
-                    ToastCenter.shared.show("已删除")
+                    ToastCenter.shared.show(NSLocalizedString("download.deleted", comment: ""))
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    Label(NSLocalizedString("download.swipe.delete", comment: ""), systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -661,9 +712,26 @@ struct DownloadLibraryView: View {
         .background {
             BeansGlass(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .contentShape(Rectangle())
-        // v3.3.9：点击整行直接播放本地文件，断网也能听。
-        .onTapGesture { play(track) }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(rowInsets)
+        // v3.3.10：下载完成行左滑分享 / 删除。不用 allowsFullSwipe，避免误删文件。
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                shareItem = ShareFileItem(url: track.fileURL)
+                BeansHaptics.tap()
+            } label: {
+                Label(NSLocalizedString("download.swipe.share", comment: ""), systemImage: "square.and.arrow.up")
+            }
+            .tint(Color.beansAmber)
+            Button(role: .destructive) {
+                store.delete(track)
+                BeansHaptics.success()
+                ToastCenter.shared.show(NSLocalizedString("download.deleted", comment: ""))
+            } label: {
+                Label(NSLocalizedString("download.swipe.delete", comment: ""), systemImage: "trash")
+            }
+        }
     }
 
     // MARK: 离线播放
