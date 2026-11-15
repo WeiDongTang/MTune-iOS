@@ -3,7 +3,7 @@
 - 修复 Bug → `MARKETING_VERSION` +0.0.1（例：3.0.0 → 3.0.1）。
 - 新增功能 → +0.1 并清空补丁位（例：3.0.1 上新增功能 → 3.1）。
 - 每次构建同步递增 `CURRENT_PROJECT_VERSION`（内部构建号 build number）。
-- 当前版本：**3.3.10（build 15）**。
+- 当前版本：**3.3.11（build 16）**。
 - 版本号在 `project.yml` 的 `targets.MTune.settings.base` 中手动维护；CI 不自动改版本号，只按约定读取。
 
 ## 构建与产物
@@ -21,3 +21,5 @@
   构建、发布、接口实现与改动范围说明等仅记在仓库 `CHANGELOG.md`，不进入 App 界面。
 - v3.3.9 起下载任务清单持久化在 App 内 `Documents/MTuneDownloads/tasks.json`（与 `index.json` 并列），
   不由 CI 生成、不进 Release；音频与侧车封面同样只存在用户设备上。
+- v3.3.11 起已下载歌曲的歌词侧车 `<同名>.mtunelyric.json` 同样只存在用户设备的下载目录，
+  随歌曲一起创建 / 删除，不进仓库、不进 Release。

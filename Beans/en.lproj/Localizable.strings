@@ -1077,3 +1077,12 @@
 "download.swipe.share" = "Share";
 "download.swipe.remove" = "Remove";
 "download.deleted" = "Deleted";
+
+// v3.3.11：下载歌曲歌词补全 / 重新匹配
+"download.lyric.backfillAll" = "Add Lyrics";
+"download.lyric.allReady" = "All songs already have lyrics";
+"download.lyric.backfillDone" = "Lyrics added for %@ of %@ songs";
+"download.lyric.rematch" = "Re-match Lyrics";
+"download.lyric.rematching" = "Re-matching lyrics…";
+"download.lyric.rematchOK" = "Lyrics updated";
+"download.lyric.rematchFailed" = "No lyrics found, try again later";

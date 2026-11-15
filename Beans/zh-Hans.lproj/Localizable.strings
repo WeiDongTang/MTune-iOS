@@ -1072,3 +1072,12 @@
 "download.swipe.share" = "分享";
 "download.swipe.remove" = "移除";
 "download.deleted" = "已删除";
+
+// v3.3.11：下载歌曲歌词补全 / 重新匹配
+"download.lyric.backfillAll" = "补全歌词";
+"download.lyric.allReady" = "所有歌曲都已有歌词";
+"download.lyric.backfillDone" = "已补全 %@/%@ 首歌词";
+"download.lyric.rematch" = "重新匹配歌词";
+"download.lyric.rematching" = "正在重新匹配歌词…";
+"download.lyric.rematchOK" = "歌词已更新";
+"download.lyric.rematchFailed" = "未找到歌词，请稍后重试";

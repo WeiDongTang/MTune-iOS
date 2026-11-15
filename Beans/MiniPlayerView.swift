@@ -170,6 +170,25 @@ struct MiniPlayerView: View {
         miniLyrics = []
         guard let song = player.currentSong else { return }
         let identity = song.identityKey
+        // v3.3.11：已下载歌曲只读本地歌词侧车；缺失时与播放页共用自动补链路
+        // （DownloadedLyricStore 内部有在途去重，两处同时触发也只补一次）。
+        if let fileURL = song.localFileURL {
+            let fileName = fileURL.lastPathComponent
+            let store = DownloadedLyricStore.shared
+            if store.read(for: fileName) == nil {
+                _ = await store.backfill(
+                    forAudio: fileName, name: song.name,
+                    artist: song.artists, duration: player.duration)
+            }
+            guard !Task.isCancelled,
+                  let payload = store.read(for: fileName),
+                  player.currentSong?.identityKey == identity else { return }
+            let parsed = payload.parsedLines
+            guard !parsed.isEmpty else { return }
+            miniLyrics = parsed
+            LyricOutputCenter.shared.setLyrics(parsed, songKey: identity, songTitle: song.name)
+            return
+        }
         var raw: String?
         if let item = song.nasItem {
             // v3.3.5：与播放页共用 `nas:` 缓存；缓存未命中才走本地/在线歌词链。

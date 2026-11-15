@@ -16,6 +16,10 @@ struct DownloadedTrack: Identifiable, Hashable, Codable {
     /// v3.3.9：下载时落盘的侧车封面文件名（`<同名>.jpg`），离线播放可用。
     /// Optional 字段用 decodeIfPresent，旧 index.json 无此键也能正常解码。
     var coverFileName: String?
+    /// v3.3.11：下载时的原始在线歌曲（JSON 编码）。用于「重新匹配歌词」时按真实
+    /// 平台 ID 精确抓取；旧 index.json 无此键时为 nil，退化为按歌名 / 艺人在线匹配。
+    /// 带默认值，所有既有构造点与旧索引解码均不受影响。
+    var originSongData: Data? = nil
 
     var id: String { fileName }
 
@@ -31,6 +35,19 @@ struct DownloadedTrack: Identifiable, Hashable, Codable {
     static var downloadsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MTuneDownloads", isDirectory: true)
+    }
+
+    /// 下载时的原始在线歌曲；旧记录为 nil。
+    var originSong: Song? {
+        guard let data = originSongData else { return nil }
+        return try? JSONDecoder().decode(Song.self, from: data)
+    }
+
+    /// v3.3.11：同名歌词侧车（`DownloadedLyricStore` 落盘），文件存在才返回，
+    /// 供离线 Song 在 loadLyrics 最前面短路读取。
+    var localLyricURL: URL? {
+        let url = DownloadedLyricStore.sidecarURL(for: fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     var formattedSize: String {
@@ -70,7 +87,8 @@ extension DownloadedTrack {
             coverURL: localCoverURL,
             duration: 0,
             source: .netease,
-            localFileURL: fileURL
+            localFileURL: fileURL,
+            localLyricURL: localLyricURL
         )
     }
 
@@ -144,7 +162,8 @@ final class DownloadLibraryStore: ObservableObject {
             quality: quality.displayName,
             addedAt: Date().timeIntervalSince1970,
             fileSize: size,
-            coverFileName: nil
+            coverFileName: nil,
+            originSongData: try? JSONEncoder().encode(song)
         )
         var index = loadIndex()
         index.removeAll { $0.fileName == name }
@@ -234,6 +253,7 @@ final class DownloadLibraryStore: ObservableObject {
             try? FileManager.default.removeItem(
                 at: downloadsDirectory.appendingPathComponent(cover))
         }
+        DownloadedLyricStore.shared.remove(for: track.fileName)
         refresh()
     }
 
@@ -244,6 +264,7 @@ final class DownloadLibraryStore: ObservableObject {
                 try? FileManager.default.removeItem(
                     at: downloadsDirectory.appendingPathComponent(cover))
             }
+            DownloadedLyricStore.shared.remove(for: track.fileName)
         }
         items = []
         writeIndex([])
@@ -297,6 +318,10 @@ struct DownloadLibraryView: View {
     @State private var section: DownloadSection = .active
     @State private var shareItem: ShareFileItem?
     @State private var showDeleteAllConfirm = false
+    // v3.3.11：一键补全歌词 / 单曲重新匹配的进度与在途状态。
+    @State private var isBackfillingLyrics = false
+    @State private var backfillDone = 0
+    @State private var backfillTotal = 0
 
     var body: some View {
         NavigationStack {
@@ -626,6 +651,28 @@ struct DownloadLibraryView: View {
             Text("占用 \(store.formattedTotalSize)")
                 .font(BeansFont.appFont(12))
                 .foregroundStyle(Color.beansComment)
+            // v3.3.11：一键补全缺少歌词的已下载歌曲（串行、可看到进度）。
+            Button {
+                startBackfillAll()
+            } label: {
+                if isBackfillingLyrics {
+                    HStack(spacing: 3) {
+                        ProgressView().scaleEffect(0.62)
+                        Text("\(backfillDone)/\(backfillTotal)")
+                            .font(BeansFont.appFont(10.5, .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .frame(width: 46, height: 24)
+                } else {
+                    Image(systemName: "text.badge.plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 26, height: 26)
+                }
+            }
+            .buttonStyle(.borderless)
+            .disabled(isBackfillingLyrics)
+            .accessibilityLabel(NSLocalizedString("download.lyric.backfillAll", comment: ""))
             Button {
                 playAll()
             } label: {
@@ -693,6 +740,12 @@ struct DownloadLibraryView: View {
                 } label: {
                     Label(NSLocalizedString("download.swipe.share", comment: ""), systemImage: "square.and.arrow.up")
                 }
+                // v3.3.11：纠正在线自动匹配的错配；强制跳过缓存重新联网抓取。
+                Button {
+                    rematchLyrics(track)
+                } label: {
+                    Label(NSLocalizedString("download.lyric.rematch", comment: ""), systemImage: "arrow.triangle.2.circlepath")
+                }
                 Button(role: .destructive) {
                     store.delete(track)
                     BeansHaptics.success()
@@ -724,6 +777,12 @@ struct DownloadLibraryView: View {
                 Label(NSLocalizedString("download.swipe.share", comment: ""), systemImage: "square.and.arrow.up")
             }
             .tint(Color.beansAmber)
+            Button {
+                rematchLyrics(track)
+            } label: {
+                Label(NSLocalizedString("download.lyric.rematch", comment: ""), systemImage: "arrow.triangle.2.circlepath")
+            }
+            .tint(Color.blue)
             Button(role: .destructive) {
                 store.delete(track)
                 BeansHaptics.success()
@@ -731,6 +790,64 @@ struct DownloadLibraryView: View {
             } label: {
                 Label(NSLocalizedString("download.swipe.delete", comment: ""), systemImage: "trash")
             }
+        }
+    }
+
+    // MARK: 歌词补全（v3.3.11）
+
+    /// 对缺少侧车的已下载歌曲串行补全歌词，避免并发抢网络 / 触发接口限流。
+    /// 升级前的旧记录没有原始平台 ID，会按「歌名 + 艺人」在线匹配，可在行内
+    /// 用「重新匹配歌词」纠正错配。
+    @MainActor
+    private func startBackfillAll() {
+        guard !isBackfillingLyrics else { return }
+        let targets = store.items.filter {
+            $0.exists && !DownloadedLyricStore.shared.hasSidecar(for: $0.fileName)
+        }
+        guard !targets.isEmpty else {
+            ToastCenter.shared.show(NSLocalizedString("download.lyric.allReady", comment: ""))
+            return
+        }
+        isBackfillingLyrics = true
+        backfillDone = 0
+        backfillTotal = targets.count
+        Task { @MainActor in
+            var succeeded = 0
+            for track in targets {
+                if Task.isCancelled { break }
+                let ok = await DownloadedLyricStore.shared.backfill(
+                    forAudio: track.fileName,
+                    name: track.title,
+                    artist: track.artist,
+                    duration: track.originSong?.duration ?? 0
+                )
+                if ok { succeeded += 1 }
+                backfillDone += 1
+            }
+            isBackfillingLyrics = false
+            // 用 %@ 传字符串，避免跨平台下 %d 与 Int 的 varargs 宽度差异。
+            ToastCenter.shared.show(String(
+                format: NSLocalizedString("download.lyric.backfillDone", comment: ""),
+                "\(succeeded)", "\(targets.count)"
+            ))
+        }
+    }
+
+    /// 强制重新匹配单曲歌词：跳过 LyricsCache 与旧侧车，重新联网抓取并覆盖。
+    @MainActor
+    private func rematchLyrics(_ track: DownloadedTrack) {
+        ToastCenter.shared.show(NSLocalizedString("download.lyric.rematching", comment: ""))
+        Task { @MainActor in
+            let ok = await DownloadedLyricStore.shared.backfill(
+                forAudio: track.fileName,
+                name: track.title,
+                artist: track.artist,
+                duration: track.originSong?.duration ?? 0,
+                force: true
+            )
+            ToastCenter.shared.show(ok
+                ? NSLocalizedString("download.lyric.rematchOK", comment: "")
+                : NSLocalizedString("download.lyric.rematchFailed", comment: ""))
         }
     }
 

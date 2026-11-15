@@ -1,5 +1,35 @@
 # MTune 更新日志
 
+## 3.3.11 (build 16)（2026-11-15）
+
+**本版主题**：已下载歌曲播放时补上完整歌词链路（离线可看）。最低系统仍 iOS 16.0，Server 端无需重新部署。
+
+### 一、根因
+
+v3.3.9 的离线播放用 `DownloadedTrack.asSong()` 构造 `Song`：`source: .netease`、`id = djb2(文件名)` 是虚构哈希、`nasItem == nil`、只有 `localFileURL`。歌词层因此把它当成一首网易云歌曲：`PlayerView.loadLyrics()` 与 `MiniPlayerView.loadMiniLyrics()` 都按 `netease:<假ID>` 去在线查，必然返回空；而 v3.3.9 下载流程只落了封面侧车 `.jpg`、**没有落歌词**，`DownloadedTrack` 也没保存原始平台标识，所以联网也补不了。`LyricOutputCenter` 的锁屏通知 / 车载歌词四档因 `setLyrics` 从未被调用，对已下载歌曲同样无输出。结论：**不是显示 bug，是歌词数据链路整个缺失，联网与离线都没有歌词**。
+
+### 二、歌词侧车（完整结构）
+
+新增 `Beans/DownloadedLyricStore.swift`，在下载目录写同名侧车 `<音频同名>.mtunelyric.json`，结构与 `LyricsCache` 一致：`lyric / translation / wordTiming / wordFormat / savedAt / sourceTag`。因此离线播放能保留**翻译歌词与逐字时间轴**（网易云 YRC、QQ QRC、酷狗 KRC），体验与在线播放一致。侧车随文件长期存在、删除歌曲时一并清理，不受 14 天缓存淘汰影响。
+
+- 下载成功时由 `DownloadManager` 异步调用 `DownloadedLyricStore.attach(for:song:)`，按原始在线 `Song` 的真实平台标识分派各歌词 API（与 `PlayerView.loadLyrics()` 口径一致），优先命中 `LyricsCache` 避免重复请求；后台执行、失败静默，**不阻塞批量队列的下一首**。
+- `DownloadedTrack` 新增 `originSongData`（原始 Song 的 JSON，带默认值 + `decodeIfPresent`，旧 `index.json` 无缝兼容），供「重新匹配歌词」按真实 ID 精确抓取。
+- `Song` 新增 `localLyricURL: URL?`（`init` 默认值、`CodingKeys`、`decodeIfPresent` / `encodeIfPresent`、`init(json:)` 兼容）；`DownloadedTrack.localLyricURL` 以同名侧车是否存在为准。
+
+### 三、播放链路短路与三级兜底
+
+`PlayerView.loadLyrics()` 与 `MiniPlayerView.loadMiniLyrics()` 在**最前面**对 `song.localFileURL != nil` 短路到独立离线链路，在线歌曲逻辑零影响：
+
+1. **本地侧车**：`DownloadedLyricPayload.parsedLines` 还原翻译 / 逐字 → `lyrics` → `LyricOutputCenter.setLyrics`，锁屏通知与车载歌词四档自动生效；
+2. **音频内嵌歌词**：`AVURLAsset.load(.metadata)` 读 `id3/USLT`、`itsk/©lyr`、`id3/SYLT`；含 LRC 时间轴直接显示，纯文本无时间轴时合成单行显示全文（不伪造逐行时间轴）；命中后落侧车，下次直接命中；
+3. **有网自动补**：`backfill(forAudio:...)` 优先用 `originSongData` 精确抓，旧记录按「歌名 + 艺人」走 `NASOnlineLyricFallback`（网易云搜索 → 酷狗兜底），成功后**回写侧车**，升级前已下载的歌一次联网后也永久离线可看。在途去重 + 会话内失败去重，播放页与 mini 条同时触发也只补一次。
+
+### 四、下载管理新增歌词操作
+
+- 顶部「补全歌词」按钮：对缺侧车的曲目串行补全，显示 `已完成/总数` 进度，避免并发抢网络；
+- 单曲「重新匹配歌词」（右侧「⋯」菜单 + 左滑并列入口）：`force: true` 跳过旧侧车与 `LyricsCache` 重新联网，用于纠正自动匹配的错配；
+- `delete` / `deleteAll` 清理歌词侧车；中英各新增 7 个文案键。
+
 ## 3.3.10 (build 15)（2026-11-13）
 
 **本版三件事**：修复下载完成列表点击「⋯」直接播放的交互 bug；「正在下载 / 下载完成」两段列表都补上标准左滑删除等操作；重新梳理 App 内更新日志，只保留功能更新与问题修复。最低系统仍 iOS 16.0，Server 端无需重新部署。

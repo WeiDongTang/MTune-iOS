@@ -5270,6 +5270,12 @@ struct PlayerView: View {
 
     private func loadLyrics() async {
         guard let song else { return }
+        // v3.3.11：已下载歌曲的 source/id 是占位值，在线歌词链按假 ID 查必然为空。
+        // 这里短路到独立离线歌词链路：侧车 → 内嵌 → 在线补写并回落侧车。
+        if let fileURL = song.localFileURL {
+            await loadDownloadedLyrics(song: song, fileURL: fileURL)
+            return
+        }
         // v3.3.5：NAS 曲目借用 .netease，按 stableSongID 去网易云查歌词必然为空；
         // 这里短路到「本地 sidecar / 服务端歌词 → 在线兜底」链路。
         if let item = song.nasItem {
@@ -5357,6 +5363,36 @@ struct PlayerView: View {
                 }
             }
         }
+    }
+
+    /// v3.3.11：已下载歌曲的歌词。侧车优先（断网可看）→ 内嵌歌词 → 有网自动匹配
+    /// 并回写侧车（升级前已下载的歌一次联网后也永久离线可看）。
+    /// 完整结构（翻译 / 逐字）由 DownloadedLyricPayload 还原，与在线播放一致；
+    /// setLyrics 一并驱动锁屏通知 / 车载歌词四档输出。
+    private func loadDownloadedLyrics(song: Song, fileURL: URL) async {
+        let identity = song.identityKey
+        let fileName = fileURL.lastPathComponent
+        let store = DownloadedLyricStore.shared
+
+        func apply(_ payload: DownloadedLyricPayload) {
+            let parsed = payload.parsedLines
+            guard self.song?.identityKey == identity, !parsed.isEmpty else { return }
+            self.lyrics = parsed
+            LyricOutputCenter.shared.setLyrics(parsed, songKey: identity, songTitle: song.name)
+        }
+
+        if let payload = store.read(for: fileName) {
+            apply(payload)
+            return
+        }
+        let ok = await store.backfill(
+            forAudio: fileName,
+            name: song.name,
+            artist: song.artists,
+            duration: player.duration
+        )
+        guard ok, let payload = store.read(for: fileName) else { return }
+        apply(payload)
     }
 
     /// v3.3.5：NAS 曲目专用歌词。本地优先 → 在线兜底，缓存用独立 `nas:` 前缀，

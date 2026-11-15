@@ -220,6 +220,13 @@ final class DownloadManager: ObservableObject {
                         for: dest.lastPathComponent, remoteURL: coverURL)
                 }
             }
+            // v3.3.11：同一首歌同步把完整歌词（LRC + 翻译 + 逐字）落成侧车，
+            // 离线播放也能显示。按原始在线 Song 的真实平台 ID 抓取，优先命中
+            // LyricsCache；后台异步、失败静默，不影响音频下载结果。
+            Task { @MainActor in
+                await DownloadedLyricStore.shared.attach(
+                    for: dest.lastPathComponent, song: song)
+            }
             return .success(
                 DownloadResult(
                     url: dest,
