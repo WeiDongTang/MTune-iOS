@@ -16,6 +16,8 @@ struct ThirdPartySourceManagerSheet: View {
     @State private var editingDraft: ThirdPartySourceDraft?
     @State private var testingSourceID: String?
     @State private var sourceCheckResults: [String: LXScriptSourceRunner.SourceCheckResult] = [:]
+    @State private var updatingURL: String?
+    @State private var isUpdatingAll = false
 
     var body: some View {
         NavigationView {
@@ -221,6 +223,12 @@ struct ThirdPartySourceManagerSheet: View {
         .beansCardShadow(radius: 8, y: 3)
     }
 
+    private var hasUpdatableSources: Bool {
+        store.managementVisibleSources.contains {
+            $0.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        }
+    }
+
     private var sourceListCard: some View {
         let visibleSources = store.managementVisibleSources
         return VStack(alignment: .leading, spacing: 12) {
@@ -232,6 +240,23 @@ struct ThirdPartySourceManagerSheet: View {
                 Text("\(visibleSources.count)")
                     .font(BeansFont.appFont(12))
                     .foregroundStyle(Color.beansComment)
+                if hasUpdatableSources {
+                    Button {
+                        Task { await updateAllSources() }
+                    } label: {
+                        if isUpdatingAll {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 20, height: 20)
+                        } else {
+                            Label(beansLocalized("全部更新", "Update All"), systemImage: "arrow.triangle.2.circlepath")
+                                .font(BeansFont.appFont(12, .medium))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.beansAmber)
+                    .disabled(isUpdatingAll || updatingURL != nil)
+                }
             }
 
             if visibleSources.isEmpty {
@@ -264,7 +289,12 @@ struct ThirdPartySourceManagerSheet: View {
                                 checkSource(source)
                             },
                             isChecking: testingSourceID == source.id,
-                            checkResult: sourceCheckResults[source.id]
+                            checkResult: sourceCheckResults[source.id],
+                            canUpdate: source.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
+                            isUpdating: updatingURL != nil && updatingURL == source.sourceURL,
+                            onUpdate: {
+                                Task { await updateSource(source) }
+                            }
                         )
                     }
                 }
@@ -312,22 +342,70 @@ struct ThirdPartySourceManagerSheet: View {
         }
     }
 
+    @MainActor
     private func finishImport(_ sources: [ThirdPartySource]) async throws {
-        let normalized = sources.map { source in
-            var updated = source
-            updated.id = UUID().uuidString
-            return updated
-        }
-        guard !normalized.isEmpty else {
+        guard !sources.isEmpty else {
             throw ThirdPartySourceImportError.noValidSource
         }
-        await MainActor.run {
-            store.addSources(normalized)
-            importStatus = beansLocalized("已导入 \(normalized.count) 个音源", "Imported \(normalized.count) sources")
-            importText = ""
-            if importMode == .url { importURL = "" }
-            BeansHaptics.success()
+        // 带来源链接的走增量合并：同一链接再次导入会就地更新，不再产生重复条目；
+        // 没有来源链接的（粘贴 / 本地文件）按普通新增处理。
+        let grouped = Dictionary(grouping: sources) { source in
+            source.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
+        var merged = store.sources
+        var outcome = ThirdPartySourceUpdateOutcome()
+        for (url, group) in grouped.sorted(by: { $0.key < $1.key }) {
+            if url.isEmpty {
+                for var incoming in group {
+                    incoming.id = UUID().uuidString
+                    incoming.originName = incoming.name
+                    merged.append(incoming)
+                    outcome.added += 1
+                }
+            } else {
+                let result = ThirdPartySourceUpdater.merge(remote: group, sourceURL: url, into: merged)
+                merged = result.0
+                outcome.absorb(result.1)
+            }
+        }
+        store.sources = merged
+        importStatus = outcome.importMessage
+        importText = ""
+        if importMode == .url { importURL = "" }
+        BeansHaptics.success()
+    }
+
+    @MainActor
+    private func updateSource(_ source: ThirdPartySource) async {
+        guard updatingURL == nil, !isUpdatingAll else { return }
+        guard let url = source.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !url.isEmpty else {
+            importStatus = ThirdPartySourceUpdateError.missingSourceURL.localizedDescription
+            return
+        }
+        updatingURL = url
+        do {
+            let outcome = try await ThirdPartySourceUpdater.update(sourceURL: url, store: store)
+            importStatus = outcome.message
+            if outcome.updated > 0 || outcome.added > 0 { BeansHaptics.success() }
+        } catch {
+            importStatus = beansLocalized("更新失败：", "Update failed: ") + error.localizedDescription
+        }
+        updatingURL = nil
+    }
+
+    @MainActor
+    private func updateAllSources() async {
+        guard updatingURL == nil, !isUpdatingAll else { return }
+        isUpdatingAll = true
+        let outcome = await ThirdPartySourceUpdater.updateAll(store: store)
+        var message = outcome.message
+        if !outcome.failures.isEmpty {
+            message += " · " + outcome.failures.joined(separator: "；")
+        }
+        importStatus = message
+        isUpdatingAll = false
+        if outcome.updated > 0 || outcome.added > 0 { BeansHaptics.success() }
     }
 
     private func checkSource(_ source: ThirdPartySource) {
@@ -377,6 +455,9 @@ private struct SourceRow: View {
     let onCheck: () -> Void
     let isChecking: Bool
     let checkResult: LXScriptSourceRunner.SourceCheckResult?
+    let canUpdate: Bool
+    let isUpdating: Bool
+    let onUpdate: () -> Void
 
     private var subtitle: String {
         let platform = source.headers["source"].map { ThirdPartySourcePlatform(code: $0).title } ?? ""
@@ -413,6 +494,14 @@ private struct SourceRow: View {
                             .font(BeansFont.appFont(11))
                             .foregroundStyle(Color.beansComment.opacity(0.86))
                             .lineLimit(2)
+                    }
+                    if let urlString = source.sourceURL,
+                       !urlString.isEmpty,
+                       let host = URL(string: urlString)?.host {
+                        Text(beansLocalized("来源链接 · ", "Source · ") + host)
+                            .font(BeansFont.appFont(10))
+                            .foregroundStyle(Color.beansComment.opacity(0.75))
+                            .lineLimit(1)
                     }
                     if let checkResult {
                         Label(checkResult.message, systemImage: checkResult.isAvailable ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -454,6 +543,23 @@ private struct SourceRow: View {
                 .buttonStyle(.plain)
                 .disabled(isChecking)
                 .accessibilityLabel(beansLocalized("检测音源状态", "Check source status"))
+
+                if canUpdate {
+                    Button(action: onUpdate) {
+                        if isUpdating {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 28, height: 28)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .foregroundStyle(Color.beansAmber)
+                                .frame(width: 28, height: 28)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isUpdating)
+                    .accessibilityLabel(beansLocalized("更新音源", "Update source"))
+                }
 
                 Button {
                     onMoveUp()
@@ -504,7 +610,8 @@ private struct ThirdPartySourceDraft: Identifiable {
     var version: String = ""
     var author: String = ""
     var homepage: String = ""
-    var sourceURL: String?
+    var sourceURLText: String = ""
+    var originName: String?
     var enabled: Bool = true
     var platform: ThirdPartySourcePlatform = .all
 
@@ -522,7 +629,8 @@ private struct ThirdPartySourceDraft: Identifiable {
         version = source.version
         author = source.author
         homepage = source.homepage
-        sourceURL = source.sourceURL
+        sourceURLText = source.sourceURL ?? ""
+        originName = source.originName
         enabled = source.enabled
         if let code = source.headers["source"] {
             platform = ThirdPartySourcePlatform(code: code)
@@ -553,7 +661,10 @@ private struct ThirdPartySourceDraft: Identifiable {
             version: version.trimmingCharacters(in: .whitespacesAndNewlines),
             author: author.trimmingCharacters(in: .whitespacesAndNewlines),
             homepage: homepage.trimmingCharacters(in: .whitespacesAndNewlines),
-            sourceURL: sourceURL,
+            sourceURL: sourceURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil
+                : sourceURLText.trimmingCharacters(in: .whitespacesAndNewlines),
+            originName: originName,
             enabled: enabled
         )
     }
@@ -709,6 +820,19 @@ private struct SourceEditorSheet: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background { BeansSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+
+            TextField(beansLocalized("来源链接（用于更新，可选）", "Source URL (for updates, optional)"), text: $draft.sourceURLText)
+                .font(BeansFont.appFont(14))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background { BeansSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            Text(beansLocalized("填写导入时的链接后，可直接在此音源上更新；留空则只能手动编辑。", "Fill in the import URL to update this source directly; leave empty for manual editing only."))
+                .font(BeansFont.appFont(11))
+                .foregroundStyle(Color.beansComment)
+                .fixedSize(horizontal: false, vertical: true)
 
             TextField(beansLocalized("类型", "Type"), text: $draft.kind)
                 .font(BeansFont.appFont(14))

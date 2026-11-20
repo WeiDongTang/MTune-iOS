@@ -1,5 +1,67 @@
 # MTune 更新日志
 
+## 3.3.12 (build 17)（2026-11-20）
+
+**本版主题**：通过链接添加的第三方音源支持就地更新。最低系统仍 iOS 16.0，Server 端无需重新部署，
+后端接口零改动。
+
+### 一、根因
+
+`ThirdPartySource` 模型从 v3.3.x 起就保存了导入来源 `sourceURL`（`UnblockSourceStore.swift`），
+`ThirdPartySourceImportParser.fetch(url:)` 也会把链接写进每条导入的音源；但这个字段**从未被读取过**：
+
+- 音源管理页 `SourceRow` 只有「编辑 / 检测 / 上移 / 下移 / 删除」，没有任何更新入口；
+- `ThirdPartySourceManagerSheet.finishImport` 每次导入都重新生成 `UUID` 再 `append`，
+  因此重新粘贴同一个链接只会**新增一条重复音源**，不会覆盖已有条目；
+- 结果只能「删掉旧的 → 重新导入」，且排序位置、启用状态、手动改过的名称 / 参数全部丢失。
+
+结论：**不是配置问题，是缺少「重新拉取 → 就地合并」这条链路**。
+
+### 二、更新引擎
+
+新增 `Beans/ThirdPartySourceUpdater.swift`，把 `sourceURL` 用起来：
+
+- `update(sourceURL:)`：复用 `ThirdPartySourceImportParser.fetch(url:)` 重新拉取，
+  再调用纯函数 `merge(remote:sourceURL:into:)` 增量合并，最后一次性写回 `store.sources`。
+- `updateAll()`：收集所有不重复的来源链接，串行拉取；单个链接失败只记录失败原因，不中断其它链接。
+- `hasExistingSources(for:in:)`：供导入路径判断同链接是否已有音源。
+
+`ThirdPartySource` 新增 `originName: String?`（导入时的原始名称），带 `CodingKeys`、
+`decodeIfPresent` / `encodeIfPresent` 与 `init` 默认值，旧 `UserDefaults` 缓存无缝兼容。
+它是更新时的**稳定匹配键**：即便用户在编辑页改过音源名称，也能对应到远程同一条。
+
+### 三、合并策略（按用户选择的四项）
+
+| 场景 | 行为 |
+|---|---|
+| 远程与本地同名（或 `originName` 相同） | 就地覆盖内容字段，保留 `id`、启用状态、列表位置；只有明确「未改过名」时才跟随远程改名 |
+| 远程新增、本地没有 | 追加到列表末尾，不删除本地任何条目 |
+| 本地多出来、远程已移除 | 保留，不删除 |
+| 单链接只对应单条音源，且本地改过名 | 保守兜底按同一条处理，避免产生重复 |
+| 旧缓存没有 `originName` | 第一次更新时写回该字段并保守保留本地名称，之后走稳定匹配 |
+
+`hasSameRemoteContent(as:)` 逐字段比较来自远程的内容（不含 `id` / `enabled` / `originName` /
+`sourceURL`），用于区分「已更新」与「无变化」，避免无意义刷新；即使内容无变化也写回 `originName`
+以修补旧缓存。
+
+### 四、界面与导入路径
+
+- `SourceRow`：仅有来源链接的音源行显示「更新」按钮（`arrow.triangle.2.circlepath`），
+  更新中显示进度；行内增加来源域名一行，便于识别哪些可更新。
+- 音源列表头部新增「全部更新」按钮，仅在存在可更新音源时出现；与单条更新互斥，避免并发写冲突。
+- `finishImport` 改为按来源链接分组走同一套 `merge`：带链接的增量合并（首次导入自然等同于新增），
+  不带链接的（粘贴 / 本地文件）仍按普通新增。**再次导入同一链接会提示「已更新 N 个音源」，不再产生重复条目**。
+- `ThirdPartySourceDraft` 保留 `originName`，避免编辑保存后丢失匹配键；编辑页新增
+  「来源链接」输入框，可为粘贴导入的音源补填链接，之后也能更新。
+- 结果汇总（更新 / 新增 / 无变化 / 失败链接数）统一显示在页面顶部状态栏；
+  全部更新时失败链接的具体原因一并列出。
+
+### 五、边界
+
+- 本次文案沿用该页面既有的 `beansLocalized` 内联双语机制，未新增 `Localizable.strings` 键。
+- 更新是手动触发的端侧联网行为，不自动轮询、不经过自建后端；链接不可达时提示失败且不影响已有音源。
+- 远程链接返回内容的格式识别仍由 `ThirdPartySourceImportParser` 负责，本版未改动解析规则。
+
 ## 3.3.11 (build 16)（2026-11-15）
 
 **本版主题**：已下载歌曲播放时补上完整歌词链路（离线可看）。最低系统仍 iOS 16.0，Server 端无需重新部署。

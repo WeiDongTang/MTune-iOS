@@ -21,11 +21,14 @@ struct ThirdPartySource: Identifiable, Codable, Hashable, Sendable {
     var author: String = ""
     var homepage: String = ""
     var sourceURL: String?
+    /// 导入时的原始名称，作为更新时的稳定匹配键；本地改名后仍能对应远程同一条音源。
+    var originName: String?
     var enabled: Bool = true
 
     enum CodingKeys: String, CodingKey {
         case id, name, kind, template, urlPath, headers, quality, script
         case sourceDescription, description, desc, version, author, homepage, sourceURL, sourceUrl, url
+        case originName
         case enabled
     }
 
@@ -43,6 +46,7 @@ struct ThirdPartySource: Identifiable, Codable, Hashable, Sendable {
         author: String = "",
         homepage: String = "",
         sourceURL: String? = nil,
+        originName: String? = nil,
         enabled: Bool = true
     ) {
         self.id = id
@@ -58,6 +62,7 @@ struct ThirdPartySource: Identifiable, Codable, Hashable, Sendable {
         self.author = author
         self.homepage = homepage
         self.sourceURL = sourceURL
+        self.originName = originName
         self.enabled = enabled
     }
 
@@ -82,6 +87,7 @@ struct ThirdPartySource: Identifiable, Codable, Hashable, Sendable {
         let legacySourceURL = try container.decodeIfPresent(String.self, forKey: .sourceUrl)
         let legacyURL = try container.decodeIfPresent(String.self, forKey: .url)
         sourceURL = explicitSourceURL ?? legacySourceURL ?? legacyURL
+        originName = try container.decodeIfPresent(String.self, forKey: .originName)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
     }
 
@@ -100,6 +106,7 @@ struct ThirdPartySource: Identifiable, Codable, Hashable, Sendable {
         try container.encode(author, forKey: .author)
         try container.encode(homepage, forKey: .homepage)
         try container.encodeIfPresent(sourceURL, forKey: .sourceURL)
+        try container.encodeIfPresent(originName, forKey: .originName)
         try container.encode(enabled, forKey: .enabled)
     }
 }
