@@ -8,11 +8,10 @@ enum NASBrowseMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-// MARK: - NAS 曲库主视图（作为 sheet / NavigationStack 页面呈现）
+// MARK: - NAS 曲库主视图（作为 NavigationStack 页面呈现）
 struct NASView: View {
     @EnvironmentObject private var player: PlayerManager
     @StateObject private var nas = NASService.shared
-    @Environment(\.dismiss) private var dismiss
 
     @State private var showSettings = false
     @State private var searchText = ""
@@ -49,9 +48,6 @@ struct NASView: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "搜索曲库")
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("完成") { dismiss() }
-                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 14) {
                         Button {

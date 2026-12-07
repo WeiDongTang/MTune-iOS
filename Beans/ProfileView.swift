@@ -4686,6 +4686,8 @@ private struct TabVisibilitySettingsSheet: View {
                     Divider().overlay(Color.beansComment.opacity(0.15))
                     tabToggle("歌单", systemName: "music.note.list", tab: .library)
                     Divider().overlay(Color.beansComment.opacity(0.15))
+                    tabToggle("NAS", systemName: "externaldrive.connected.to.line.below", tab: .nas)
+                    Divider().overlay(Color.beansComment.opacity(0.15))
                     tabToggle("我的", systemName: "person.crop.circle", tab: .profile)
                     Divider().overlay(Color.beansComment.opacity(0.15))
                     tabToggle("搜索", systemName: "magnifyingglass", tab: .search)

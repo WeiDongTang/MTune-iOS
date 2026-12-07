@@ -6,6 +6,7 @@ enum RootTab: String, CaseIterable, Identifiable {
     case discover
     case playlists
     case library
+    case nas
     case profile
     case search
 
@@ -16,6 +17,7 @@ enum RootTab: String, CaseIterable, Identifiable {
         case .discover: return "主页"
         case .playlists: return "精选"
         case .library: return "歌单"
+        case .nas: return "NAS"
         case .profile: return "我的"
         case .search: return "搜索"
         }
@@ -27,6 +29,7 @@ enum RootTab: String, CaseIterable, Identifiable {
             case .discover: return "house.fill"
             case .playlists: return "dot.radiowaves.left.and.right"
             case .library: return "music.note.list"
+            case .nas: return "externaldrive.connected.to.line.below.fill"
             case .profile: return "person.crop.circle"
             case .search: return "magnifyingglass"
             }
@@ -36,6 +39,7 @@ enum RootTab: String, CaseIterable, Identifiable {
             case .discover: return "house.circle"
             case .playlists: return "rectangle.grid.2x2"
             case .library: return "music.note.list"
+            case .nas: return "externaldrive.connected.to.line.below"
             case .profile: return "person.circle"
             case .search: return "magnifyingglass.circle"
             }
@@ -44,6 +48,7 @@ enum RootTab: String, CaseIterable, Identifiable {
         case .discover: return "house"
         case .playlists: return "square.grid.2x2"
         case .library: return "music.note.list"
+        case .nas: return "externaldrive.connected.to.line.below"
         case .profile: return "person.crop.circle"
         case .search: return "magnifyingglass"
         }
@@ -55,11 +60,11 @@ enum RootTab: String, CaseIterable, Identifiable {
         case .discover: return "BottomHome"
         case .playlists: return "BottomBroadcast"
         case .library: return "BottomLibrary"
-        case .profile, .search: return nil
+        case .nas, .profile, .search: return nil
         }
     }
 
-    static let bottomTabs: [RootTab] = [.discover, .playlists, .library, .profile, .search]
+    static let bottomTabs: [RootTab] = [.discover, .playlists, .library, .nas, .profile, .search]
 }
 
 enum BeansHeaderAccessoryMode: String, CaseIterable, Identifiable {
@@ -100,6 +105,7 @@ struct BeansTabVisibility: Equatable {
     var discover = true
     var playlists = true
     var library = true
+    var nas = true
     var profile = true
     var search = true
 
@@ -108,6 +114,7 @@ struct BeansTabVisibility: Equatable {
             discover: value(for: "beans.tab.discover.visible", defaults: defaults),
             playlists: value(for: "beans.tab.playlists.visible", defaults: defaults),
             library: value(for: "beans.tab.library.visible", defaults: defaults),
+            nas: value(for: "beans.tab.nas.visible", defaults: defaults),
             profile: value(for: "beans.tab.profile.visible", defaults: defaults),
             search: value(for: "beans.tab.search.visible", defaults: defaults)
         )
@@ -118,6 +125,7 @@ struct BeansTabVisibility: Equatable {
         case .discover: discover = isVisible
         case .playlists: playlists = isVisible
         case .library: library = isVisible
+        case .nas: nas = isVisible
         case .profile: profile = isVisible
         case .search: search = isVisible
         }
@@ -128,6 +136,7 @@ struct BeansTabVisibility: Equatable {
         case .discover: discover
         case .playlists: playlists
         case .library: library
+        case .nas: nas
         case .profile: profile
         case .search: search
         }
@@ -137,6 +146,7 @@ struct BeansTabVisibility: Equatable {
         defaults.set(discover, forKey: "beans.tab.discover.visible")
         defaults.set(playlists, forKey: "beans.tab.playlists.visible")
         defaults.set(library, forKey: "beans.tab.library.visible")
+        defaults.set(nas, forKey: "beans.tab.nas.visible")
         defaults.set(profile, forKey: "beans.tab.profile.visible")
         defaults.set(search, forKey: "beans.tab.search.visible")
         NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
@@ -159,6 +169,8 @@ struct RootView: View {
     @ObservedObject private var localLibrary = LocalLibraryStore.shared
     @ObservedObject private var qqAuth = QQMusicAuth.shared
     @ObservedObject private var kugouAuth = KugouMusicAuth.shared
+    /// NAS 曲库连接配置（用于按「已配置才显示」动态控制 NAS Tab 可见性）
+    @ObservedObject private var nasService = NASService.shared
     @AppStorage("beans.themeMode") private var themeModeRaw = BeansThemeMode.system.rawValue
 
     @State private var selection: RootTab = .discover
@@ -202,8 +214,6 @@ struct RootView: View {
     @State private var showUpdateDownloadError = false
     @State private var showRemoteAnnouncement = false
     @State private var showHomePlatformMenu = false
-    /// v3.3.4：主页 / 精选 / 歌单长按平台菜单共用的 NAS 曲库呈现开关
-    @ObservedObject private var nasLibraryPresenter = NASLibraryPresenter.shared
     @State private var sidebarRemotePlaylists: [Playlist] = []
     @State private var sidebarLocalPlaylist: LocalPlaylist?
     @State private var themeRevealSnapshot: UIImage?
@@ -222,14 +232,21 @@ struct RootView: View {
         if usesStableTabHierarchy {
             return RootTab.bottomTabs
         }
-        return RootTab.bottomTabs.filter { tabVisibility.isVisible($0) }
+        return RootTab.bottomTabs.filter { tab in
+            guard tabVisibility.isVisible(tab) else { return false }
+            // NAS Tab 仅在已配置 NAS 连接时显示，避免未配置时白白占用底栏位置。
+            if tab == .nas { return nasService.connection.isValid }
+            return true
+        }
     }
 
     private func isTabVisible(_ tab: RootTab) -> Bool {
         if usesStableTabHierarchy {
             return true
         }
-        return tabVisibility.isVisible(tab)
+        guard tabVisibility.isVisible(tab) else { return false }
+        if tab == .nas { return nasService.connection.isValid }
+        return true
     }
 
     /// Older tab hosts are not safe to mutate while another full-screen
@@ -390,6 +407,12 @@ struct RootView: View {
         .onChange(of: homeFrameMeterEnabled) { enabled in
             DeveloperFPSOverlayWindow.shared.setVisible(enabled)
         }
+        // NAS 连接被清除后，若当前正选中 NAS Tab，则回退到主页，避免选中一个已隐藏的标签。
+        .onChange(of: nasService.connection.isValid) { valid in
+            if !valid && selection == .nas {
+                normalizeTabSelection()
+            }
+        }
         .onChange(of: disclaimerAccepted) { accepted in
             if accepted, ChangelogStore.shouldShowWhatsNew {
                 showWhatsNew = true
@@ -418,12 +441,6 @@ struct RootView: View {
         }
         .sheet(isPresented: $showWhatsNew) {
             WhatsNewSheet()
-        }
-        // v3.3.4：三个页面长按平台菜单里的「NAS 曲库」入口统一在此呈现，
-        // 避免各页面重复挂 sheet，也避开 confirmationDialog 的时序冲突。
-        .sheet(isPresented: $nasLibraryPresenter.showLibrary) {
-            NASView()
-                .environmentObject(player)
         }
         .sheet(item: $sidebarLocalPlaylist) { playlist in
             LocalPlaylistDetailSheet(playlistID: playlist.id)
@@ -645,13 +662,6 @@ struct RootView: View {
                 Label(LocalizedStringKey(provider.rawValue), systemImage: provider == current ? "checkmark" : provider.icon)
             }
         }
-        // v3.3.4：独立的局域网曲库入口（跳转打开 NASView，不切换主页平台）
-        Button {
-            BeansHaptics.select()
-            NASLibraryPresenter.shared.open()
-        } label: {
-            Label(NASLibraryMenu.title, systemImage: NASLibraryMenu.icon)
-        }
     }
 
     @ViewBuilder
@@ -710,6 +720,13 @@ struct RootView: View {
                 nativeTabLabel(.library)
             }
 
+            Tab(value: .nas) {
+                NASView()
+                    .environmentObject(player)
+            } label: {
+                nativeTabLabel(.nas)
+            }
+
             Tab(value: .profile) {
                 ProfileView()
             } label: {
@@ -755,6 +772,15 @@ struct RootView: View {
                     LibraryView()
                 } label: {
                     nativeTabLabel(.library)
+                }
+            }
+
+            if tabVisibility.nas && nasService.connection.isValid {
+                Tab(value: .nas) {
+                    NASView()
+                        .environmentObject(player)
+                } label: {
+                    nativeTabLabel(.nas)
                 }
             }
 
@@ -1286,6 +1312,9 @@ struct RootView: View {
                 SearchView()
             case .library:
                 LibraryView()
+            case .nas:
+                NASView()
+                    .environmentObject(player)
             case .profile:
                 ProfileView()
             }

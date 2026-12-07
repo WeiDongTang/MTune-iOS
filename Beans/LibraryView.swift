@@ -312,13 +312,6 @@ struct LibraryView: View {
                     Label(LocalizedStringKey(candidate.rawValue), systemImage: candidate == source ? "checkmark" : candidate.icon)
                 }
             }
-            // v3.3.4：独立的局域网曲库入口（跳转打开 NASView，不切换音乐库平台）
-            Button {
-                BeansHaptics.select()
-                NASLibraryPresenter.shared.open()
-            } label: {
-                Label(NASLibraryMenu.title, systemImage: NASLibraryMenu.icon)
-            }
         }
         .beansNavigationDestination(for: LibraryRoute.self) { route in
             libraryDestination(route)

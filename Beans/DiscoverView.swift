@@ -1493,13 +1493,6 @@ struct DiscoverView: View {
                 Label(LocalizedStringKey(provider.rawValue), systemImage: provider == current ? "checkmark" : provider.icon)
             }
         }
-        // v3.3.4：独立的局域网曲库入口（跳转打开 NASView，不切换主页平台）
-        Button {
-            BeansHaptics.select()
-            NASLibraryPresenter.shared.open()
-        } label: {
-            Label(NASLibraryMenu.title, systemImage: NASLibraryMenu.icon)
-        }
     }
 
     // MARK: - 歌单广场（官方分类 + 双列网格）

@@ -1,5 +1,38 @@
 # MTune 更新日志
 
+## 2.1.0 (build 1)（2026-12-07）
+
+**本版主题**：NAS 媒体库入口固定化，改为底部常驻 Tab，无需再长按菜单进入。
+
+### 新增功能
+
+- NAS 媒体库从「长按标题 → 平台菜单 → 二级跳转」的弹窗式入口，改为底部第 6 个常驻 Tab「NAS」，一键直达。
+- NAS Tab 仅在已配置 NAS 连接时显示；未配置时自动隐藏，不占用底栏位置。
+- 「我的」→「底部栏显示」设置页新增 NAS Tab 显示开关，可手动控制 NAS Tab 显隐。
+
+### 修复内容
+
+- 无（本版为交互优化，不涉及缺陷修复）。
+
+### 工程改进
+
+- `RootTab` 枚举新增 `.nas` case（标题「NAS」、图标 `externaldrive` 系列），底栏顺序为
+  主页 / 精选 / 歌单 / NAS / 我的 / 搜索。
+- `BeansTabVisibility` 新增 `nas` 字段，纳入统一的 Tab 可见性开关机制。
+- `RootView` 接入 `NASService.shared` 观察，NAS 连接配置变化时动态刷新 Tab 显示，
+  清除连接后自动回退选中页。
+- 移除原「长按平台菜单 → NAS 曲库」跳转入口（DiscoverView / LibraryView /
+  PlaylistSquareView / RootView 四处）及 `NASLibraryPresenter` / `NASLibraryMenu`
+  相关代码（`NASLibraryEntry.swift` 已删除）。
+- `NASView` 移除 sheet 呈现专用的「完成」关闭按钮，改为常驻 Tab 页面。
+
+### 升级说明
+
+- 本版基于 v2.0.0 重构代码，新增 NAS 固定入口；如遇问题可回退到 `v2.0.0-build1` 或
+  `v3.3.12-build17` 存档。
+
+---
+
 ## 2.0.0 (build 1)（2026-12-07）
 
 **本版主题**：代码架构重构，零行为改变。功能与 3.3.12 完全一致，仅内部工程结构优化。
