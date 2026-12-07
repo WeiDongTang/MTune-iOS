@@ -79,6 +79,9 @@ struct UpdateChecker {
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("MTune/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        // 超时控制在 10s：大陆网络直连 GitHub API 可能较慢或不可达，
+        // 避免长时间转圈后仍判定失败，给用户一个可预期的反馈。
+        request.timeoutInterval = 10
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw URLError(.badServerResponse)

@@ -497,7 +497,8 @@ struct ProfileView: View {
             case .upToDate:
                 Button("好", role: .cancel) {}
             case .failed:
-                Button("好", role: .cancel) {}
+                Button("前往更新页") { UIApplication.shared.open(UpdateChecker.releasePageURL) }
+                Button("取消", role: .cancel) {}
             }
         } message: { result in
             switch result {
@@ -506,7 +507,7 @@ struct ProfileView: View {
             case .upToDate:
                 Text("当前已是最新版本 \(UpdateChecker.currentVersion)")
             case .failed:
-                Text("检查失败，请检查网络后重试")
+                Text("暂时无法连接更新服务，可前往 GitHub 查看最新版本")
             }
         }
         .overlay {
@@ -2077,7 +2078,7 @@ struct SettingsView: View {
             case .upToDate:
                 Text("当前已是最新版本")
             case .failed:
-                Text("检查失败，请检查网络后重试")
+                Text("暂时无法连接更新服务，可前往 GitHub 查看最新版本")
             }
         }
         .sheet(isPresented: $showEqualizer) {
