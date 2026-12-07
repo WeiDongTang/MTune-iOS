@@ -819,6 +819,8 @@ struct RootView: View {
         Label {
             Text(nativeTabTitle(tab))
         } icon: {
+            // SF Symbol 的字形高度差异很大（如 externaldrive 明显大于 house），
+            // 统一按固定包围盒缩放，保证所有 Tab 图标视觉大小一致。
             if let assetName = tab.assetName(for: tabIconStyle) {
                 Image(assetName)
                     .resizable()
@@ -827,7 +829,9 @@ struct RootView: View {
                     .frame(width: 25, height: 25)
             } else {
                 Image(systemName: tab.icon(for: tabIconStyle))
-                    .font(.system(size: 25, weight: .semibold))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 25, height: 25)
             }
         }
     }
@@ -1181,7 +1185,8 @@ struct RootView: View {
                         .frame(width: 25, height: 25)
                 } else {
                     Image(systemName: tab.icon(for: tabIconStyle))
-                        .font(.system(size: 25, weight: .semibold))
+                        .resizable()
+                        .scaledToFit()
                         .frame(width: 25, height: 25)
                 }
 
@@ -1706,13 +1711,14 @@ private struct GlassTabBar: View {
                     .renderingMode(.template)
                     .scaledToFit()
                     .frame(width: iconSize, height: iconSize)
-            } else if isSelected && !isRoundedStyle {
-                Image(systemName: item.icon)
-                    .font(.system(size: iconSize, weight: .semibold))
-                    .symbolVariant(.fill)
             } else {
+                // SF Symbol 统一按固定包围盒缩放，保证各 Tab 图标视觉大小一致；
+                // 选中态沿用实心变体，与原视觉一致。
                 Image(systemName: item.icon)
-                    .font(.system(size: iconSize, weight: .medium))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: iconSize, height: iconSize)
+                    .symbolVariant(isSelected && !isRoundedStyle ? .fill : .none)
             }
             if labelsVisible {
                 Text(item.title)

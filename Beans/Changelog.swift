@@ -75,6 +75,40 @@ enum ChangelogStore {
 
     static let logs: [VersionLog] = [
         VersionLog(
+            id: "2.1.1",
+            version: "2.1.1",
+            title: "MTune",
+            features: [
+                "NAS 媒体库页面重构：文件夹 / 全部歌曲分段与连接状态固定在顶部，下拉刷新只滚动内容列表",
+                "连接状态收为一行紧凑胶囊，点击可查看完整连接详情（通道、诊断、最近错误）",
+                "底部标签栏图标统一按固定大小缩放，各标签视觉大小保持一致"
+            ],
+            fixes: [
+                "修复底部标签栏 NAS 图标与其他图标大小明显不一致",
+                "修复 NAS 页面下拉刷新时头部控件跟随滚动"
+            ]
+        ),
+        VersionLog(
+            id: "2.1.0",
+            version: "2.1.0",
+            title: "MTune",
+            features: [
+                "NAS 媒体库改为底部常驻「NAS」标签，一键直达，无需再长按标题进入",
+                "NAS 标签仅在已配置 NAS 连接时显示，未配置时自动隐藏",
+                "「我的」→「底部栏显示」新增 NAS 标签开关，可手动控制显隐"
+            ],
+            fixes: []
+        ),
+        VersionLog(
+            id: "2.0.0",
+            version: "2.0.0",
+            title: "MTune",
+            features: [
+                "代码架构重构：拆分超大视图文件，功能与 v3.3.12 完全一致"
+            ],
+            fixes: []
+        ),
+        VersionLog(
             id: "3.3.12",
             version: "3.3.12",
             title: "MTune",
