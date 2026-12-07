@@ -182,13 +182,6 @@ struct PlaylistSquareView: View {
                     )
                 }
             }
-            // v3.3.4：独立的局域网曲库入口（跳转打开 NASView，不切换精选平台）
-            Button {
-                BeansHaptics.select()
-                NASLibraryPresenter.shared.open()
-            } label: {
-                Label(NASLibraryMenu.title, systemImage: NASLibraryMenu.icon)
-            }
         }
         .background(Color.clear)
     }

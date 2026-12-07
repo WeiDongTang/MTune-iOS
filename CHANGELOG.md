@@ -1,5 +1,96 @@
 # MTune 更新日志
 
+## 2.1.1 (build 1)（2026-12-07）
+
+**本版主题**：NAS 媒体库页面重构 + 底栏图标视觉统一。
+
+### 新增功能
+
+- NAS 媒体库页面重构：「文件夹 / 全部歌曲」分段控件与连接状态**固定在顶部**，下拉刷新只滚动内容列表，头部不再跟随滚动。
+- 连接状态收为一行紧凑胶囊（通道 + 提示），点击弹出「连接详情」sheet（通道横幅 + 完整诊断 + 最近错误），不再常驻列表顶部占位。
+- NAS 连接详情 sheet 默认展开诊断明细，支持 medium/large 两档高度。
+- 「曲库为空」页新增「连接详情」快捷按钮。
+
+### 修复内容
+
+- 修复底部标签栏 NAS 图标与其他图标大小明显不一致：所有 SF Symbol 图标统一按固定包围盒缩放（iOS 26 原生 TabBar / 旧系统胶囊底栏 / iPad 侧栏三处同步修正），选中态实心变体保留。
+- 修复 NAS 页面下拉刷新时「文件夹/全部歌曲」分段控件跟随滚动的问题。
+- 修复 App 内「更新日志」停留在 3.3.12：补充 2.0.0 / 2.1.0 / 2.1.1 条目。
+
+### 工程改进
+
+- `NASView` 重写头部布局：`safeAreaInset` 固定分段控件与状态胶囊；文件夹子页面与「全部歌曲」列表只保留内容 Section；状态视图重组为 `NASStatusPill` + `NASDiagnosticsSheet`（原 `NASStatusSection` 移除）。
+
+### 升级说明
+
+- 本版基于 v2.1.0，如遇问题可回退到 `v2.1.0-build1` / `v2.0.0-build1` / `v3.3.12-build17` 存档。
+
+---
+
+## 2.1.0 (build 1)（2026-12-07）
+
+**本版主题**：NAS 媒体库入口固定化，改为底部常驻 Tab，无需再长按菜单进入。
+
+### 新增功能
+
+- NAS 媒体库从「长按标题 → 平台菜单 → 二级跳转」的弹窗式入口，改为底部第 6 个常驻 Tab「NAS」，一键直达。
+- NAS Tab 仅在已配置 NAS 连接时显示；未配置时自动隐藏，不占用底栏位置。
+- 「我的」→「底部栏显示」设置页新增 NAS Tab 显示开关，可手动控制 NAS Tab 显隐。
+
+### 修复内容
+
+- 无（本版为交互优化，不涉及缺陷修复）。
+
+### 工程改进
+
+- `RootTab` 枚举新增 `.nas` case（标题「NAS」、图标 `externaldrive` 系列），底栏顺序为
+  主页 / 精选 / 歌单 / NAS / 我的 / 搜索。
+- `BeansTabVisibility` 新增 `nas` 字段，纳入统一的 Tab 可见性开关机制。
+- `RootView` 接入 `NASService.shared` 观察，NAS 连接配置变化时动态刷新 Tab 显示，
+  清除连接后自动回退选中页。
+- 移除原「长按平台菜单 → NAS 曲库」跳转入口（DiscoverView / LibraryView /
+  PlaylistSquareView / RootView 四处）及 `NASLibraryPresenter` / `NASLibraryMenu`
+  相关代码（`NASLibraryEntry.swift` 已删除）。
+- `NASView` 移除 sheet 呈现专用的「完成」关闭按钮，改为常驻 Tab 页面。
+
+### 升级说明
+
+- 本版基于 v2.0.0 重构代码，新增 NAS 固定入口；如遇问题可回退到 `v2.0.0-build1` 或
+  `v3.3.12-build17` 存档。
+
+---
+
+## 2.0.0 (build 1)（2026-12-07）
+
+**本版主题**：代码架构重构，零行为改变。功能与 3.3.12 完全一致，仅内部工程结构优化。
+
+### 新增功能
+
+- 无（本版为纯重构，不引入新功能，行为与 v3.3.12 保持一致）。
+
+### 修复内容
+
+- 无（本版为纯重构，不涉及缺陷修复）。
+
+### 工程改进
+
+- 拆分三个超大 SwiftUI 视图文件，降低单文件复杂度，提升可维护性：
+  - `PlayerView.swift`：7286 行 → 5505 行，拆出进度条/旋转、歌词区、设置面板、分享组件；
+  - `ProfileView.swift`：5325 行 → 4741 行，拆出均衡器、系统选择器；
+  - `DiscoverView.swift`：3342 行 → 2467 行，拆出榜单详情组、共享 Sheet 背景。
+- 新增 8 个职责单一的文件（`PlayerSeekBar.swift`、`PlayerLyricsSection.swift`、
+  `PlayerSettingsSheet.swift`、`PlayerShareComponents.swift`、`ProfileEqualizerView.swift`、
+  `ProfilePickers.swift`、`DiscoverChartDetailViews.swift`、`BeansProfileSheetBackground.swift`）。
+- 将跨文件引用的 `private` 类型改为 `internal`（`OfficialPlaylistMode`、`LyricCenterPreferenceKey`、
+  `LegacyLayoutSlider`、`OfficialPlaylistPickerSheet`），消除 Swift 文件级可见性导致的编译问题。
+- 发布策略调整：每个版本独立发布、永久保留，Release 正文自动附带本版本更新内容。
+
+### 升级说明
+
+- 本版功能与 v3.3.12 完全一致，可作为原 3.3.12 的替代版本；如遇问题可随时回退到 `v3.3.12-build17` 存档。
+
+---
+
 ## 3.3.12 (build 17)（2026-11-20）
 
 **本版主题**：通过链接添加的第三方音源支持就地更新。最低系统仍 iOS 16.0，Server 端无需重新部署，

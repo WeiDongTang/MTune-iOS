@@ -89,52 +89,68 @@ jobs:
           shasum -a 256 MTune-unsigned.ipa
 
       - name: Publish IPA to GitHub Releases
-        # v3.3.8 双轨发布：
-        #   1) 固定 tag mtune-unsigned-latest —— 永远指向最新版（--clobber 更新，只是入口镜像）；
-        #   2) 版本化 tag v<version>-build<build> —— 每次构建新建不可变存档，永不覆盖历史。
+        # v2.0 起发布策略（每个版本永久保留、不可覆盖）：
+        #   每次构建都发布一个独立的、不可变的版本存档 tag：v<版本>-build<build>。
+        #   tag 已存在则跳过、绝不覆盖；历史版本全部保留，可随时回退。
+        #   Release 正文自动从 CHANGELOG.md 提取对应版本的更新内容。
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="${{ steps.ver.outputs.version }}"
           BUILD="${{ steps.ver.outputs.build }}"
-          LATEST_TAG="mtune-unsigned-latest"
           ARCHIVE_TAG="v${VERSION}-build${BUILD}"
           ARCHIVE_ASSET="MTune-unsigned-v${VERSION}-build${BUILD}.ipa"
           SHA=$(shasum -a 256 MTune-unsigned.ipa | awk '{print $1}')
-          TITLE="MTune 未签名 IPA · v${VERSION} (build ${BUILD})"
-          NOTES="MTune iOS 未签名 IPA，最低系统 iOS 16，适配 iPhone / iPad，支持 CarPlay。
+
+          # 从 CHANGELOG.md 提取当前版本的更新说明（## <版本> 到下一个 ## 之间）
+          CHANGELOG_SECTION=""
+          if [ -f CHANGELOG.md ]; then
+            CHANGELOG_SECTION=$(awk -v ver="$VERSION" '
+              /^## / { if ($0 ~ ver) { in_sec=1; next } else if (in_sec) { exit } }
+              in_sec { print }
+            ' CHANGELOG.md)
+            # 去掉首尾空行，限制长度避免 notes 过长
+            CHANGELOG_SECTION=$(printf '%s' "$CHANGELOG_SECTION" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | head -c 12000)
+          fi
+
+          if [ -n "$CHANGELOG_SECTION" ]; then
+            NOTES="$(cat <<EOF
+          ## 本次版本更新内容
+
+          ${CHANGELOG_SECTION}
+
+          ---
 
           版本：v${VERSION} (build ${BUILD})
           提交：${{ github.sha }}
           构建号：${{ github.run_number }}
           SHA-256：${SHA}
           签名：未签名（CODE_SIGNING_ALLOWED=NO），请用 Sideloadly / AltStore / 爱思助手等工具自签后安装。
-
           本文件为 .ipa 原格式，未额外压缩；直接用签名工具打开即可。
-
-          本 Release 是不可变版本存档，后续构建不会覆盖或删除它；最新版请到固定 tag mtune-unsigned-latest 获取。"
-          # 1) 固定入口：仍更新为最新（只是"最新版"镜像，不承担历史归档）
-          if gh release view "$LATEST_TAG" >/dev/null 2>&1; then
-            gh release upload "$LATEST_TAG" MTune-unsigned.ipa --clobber
-            gh release edit "$LATEST_TAG" --title "$TITLE" --notes "$NOTES"
+          EOF
+          )"
           else
-            gh release create "$LATEST_TAG" MTune-unsigned.ipa \
-              --title "$TITLE" --notes "$NOTES"
+            NOTES="MTune iOS 未签名 IPA，最低系统 iOS 16，适配 iPhone / iPad，支持 CarPlay。
+
+          版本：v${VERSION} (build ${BUILD})
+          提交：${{ github.sha }}
+          构建号：${{ github.run_number }}
+          SHA-256：${SHA}
+          签名：未签名（CODE_SIGNING_ALLOWED=NO），请用 Sideloadly / AltStore / 爱思助手等工具自签后安装。
+          本文件为 .ipa 原格式，未额外压缩；直接用签名工具打开即可。"
           fi
 
-          # 2) 不可变版本存档：tag 已存在就跳过，绝不 --clobber 覆盖已发行的版本
+          # 唯一发布入口：不可变版本存档。tag 已存在则跳过，绝不覆盖历史版本。
           if gh release view "$ARCHIVE_TAG" >/dev/null 2>&1; then
             echo "存档 ${ARCHIVE_TAG} 已存在，跳过（不覆盖已发行的版本）"
           else
             cp MTune-unsigned.ipa "$ARCHIVE_ASSET"
             gh release create "$ARCHIVE_TAG" "$ARCHIVE_ASSET" \
-              --title "MTune v${VERSION} (build ${BUILD}) · 未签名 IPA 存档" \
+              --title "MTune v${VERSION} (build ${BUILD}) · 未签名 IPA" \
               --notes "$NOTES"
-            echo "已创建不可变存档 ${ARCHIVE_TAG}"
+            echo "已创建不可变版本存档 ${ARCHIVE_TAG}"
           fi
 
-          echo "== 固定入口 =="
-          gh release view "$LATEST_TAG" --json tagName,url,assets --jq '.tagName, .url, (.assets[] | "\(.name) \(.size) bytes")'
           echo "== 版本存档 =="
           gh release view "$ARCHIVE_TAG" --json tagName,url,assets --jq '.tagName, .url, (.assets[] | "\(.name) \(.size) bytes")'
 

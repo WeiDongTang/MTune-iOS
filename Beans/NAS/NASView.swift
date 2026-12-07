@@ -8,13 +8,19 @@ enum NASBrowseMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-// MARK: - NAS 曲库主视图（作为 sheet / NavigationStack 页面呈现）
+// MARK: - NAS 曲库主视图（v2.1.1 重构：常驻 Tab 页面）
+/// 布局原则：
+///   * 顶部分段控件（文件夹 / 全部歌曲）与连接状态胶囊固定在导航栏下方，
+///     下拉刷新只滚动内容列表，头部不参与滚动；
+///   * 连接状态收为一行紧凑胶囊，点击弹出「连接详情」（通道 + 完整诊断），
+///     不再常驻列表顶部占位；
+///   * 列表只放内容（文件夹或曲目），观感与操作路径都更短。
 struct NASView: View {
     @EnvironmentObject private var player: PlayerManager
     @StateObject private var nas = NASService.shared
-    @Environment(\.dismiss) private var dismiss
 
     @State private var showSettings = false
+    @State private var showDiagnostics = false
     @State private var searchText = ""
     @State private var browseMode: NASBrowseMode = .folders
     /// 全部歌曲一次最多渲染的行数。几千首一次性塞进 List 是 iOS 17 上
@@ -48,10 +54,9 @@ struct NASView: View {
             .navigationTitle("NAS 曲库")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "搜索曲库")
+            // 固定头部：分段控件 + 连接状态胶囊，不随内容滚动。
+            .safeAreaInset(edge: .top, spacing: 0) { headerControls }
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("完成") { dismiss() }
-                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 14) {
                         Button {
@@ -70,6 +75,7 @@ struct NASView: View {
                 }
             }
             .sheet(isPresented: $showSettings) { NASSettingsView() }
+            .sheet(isPresented: $showDiagnostics) { NASDiagnosticsSheet(nas: nas) }
             .task {
                 // v3.3.3：缓存解码已搬到后台，冷启动时先等它落地（最多 300ms），
                 // 避免误判为空库而重复发起一轮整库网络扫描。
@@ -89,6 +95,34 @@ struct NASView: View {
         }
     }
 
+    // MARK: - 固定头部（分段控件 + 连接状态胶囊）
+
+    @ViewBuilder
+    private var headerControls: some View {
+        VStack(spacing: 0) {
+            Picker("浏览方式", selection: $browseMode) {
+                ForEach(NASBrowseMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+
+            if nas.connection.isValid {
+                Button {
+                    showDiagnostics = true
+                } label: {
+                    NASStatusPill(nas: nas)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+        }
+        .background(.bar)
+    }
+
     // MARK: - 主内容（分段）
 
     private var mainContent: some View {
@@ -100,23 +134,10 @@ struct NASView: View {
                 allSongsList
             }
         }
-        .safeAreaInset(edge: .top) {
-            Picker("浏览方式", selection: $browseMode) {
-                ForEach(NASBrowseMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(.bar)
-        }
     }
 
     private var allSongsList: some View {
         List {
-            NASStatusSection(nas: nas)
-
             Section {
                 ForEach(visibleSongs) { item in
                     NASRow(item: item) { play(item, in: filtered) }
@@ -193,18 +214,15 @@ struct NASView: View {
                             .buttonStyle(.borderedProminent)
                         Button("连接设置") { showSettings = true }
                             .buttonStyle(.bordered)
+                        Button("连接详情") { showDiagnostics = true }
+                            .buttonStyle(.bordered)
                     }
                 }
-
-                NASChannelBanner(nas: nas)
-                    .padding(.horizontal, 16)
-                NASDiagnosticsCard(nas: nas)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 24)
         }
+        .refreshable { await nas.refresh() }
     }
 
     private var emptyHintTitle: String {
@@ -259,10 +277,6 @@ private struct NASFolderPage: View {
 
     var body: some View {
         List {
-            if isRoot {
-                NASStatusSection(nas: nas)
-            }
-
             Section {
                 ForEach(entries) { entry in
                     NASFolderEntryRow(entry: entry, items: items, path: path) { item, context in
@@ -433,26 +447,73 @@ private struct NASArtworkView: View {
     }
 }
 
-// MARK: - 状态 / 诊断（两个浏览模式共用）
-private struct NASStatusSection: View {
+// MARK: - 状态 / 诊断（v2.1.1 重构）
+/// 固定头部的紧凑状态胶囊：一行显示通道与曲库规模，点击弹出连接详情。
+private struct NASStatusPill: View {
     @ObservedObject var nas: NASService
 
+    private var channelOK: Bool { nas.activeChannel != .unavailable }
+
     var body: some View {
-        Section {
-            NASChannelBanner(nas: nas)
+        HStack(spacing: 8) {
+            Circle()
+                .fill(channelOK ? Color.green : Color.red)
+                .frame(width: 8, height: 8)
+            Text("当前通道：\(nas.activeChannel.rawValue)")
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+            Text(nas.channelNote)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(Rectangle())
+    }
+}
 
-        Section {
-            NASDiagnosticsCard(nas: nas)
-        }
+/// 「连接详情」sheet：通道横幅 + 完整诊断 + 最近错误，从固定头部的状态胶囊进入。
+private struct NASDiagnosticsSheet: View {
+    @ObservedObject var nas: NASService
+    @Environment(\.dismiss) private var dismiss
 
-        if let err = nas.lastError {
-            Section {
-                Text(err).font(.footnote).foregroundStyle(.red)
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    NASChannelBanner(nas: nas)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+
+                Section {
+                    NASDiagnosticsCard(nas: nas, initiallyExpanded: true)
+                }
+
+                if let err = nas.lastError {
+                    Section {
+                        Text(err).font(.footnote).foregroundStyle(.red)
+                            .textSelection(.enabled)
+                    } header: { Text("最近错误") }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("连接详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
             }
         }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -478,10 +539,15 @@ private struct NASChannelBanner: View {
     }
 }
 
-/// 常驻可折叠「连接诊断」：服务类型 / 脱敏地址 / 通道 / 扫描范围 / 首数 / 耗时 / 来源 / 原始错误。
+/// 「连接诊断」：服务类型 / 脱敏地址 / 通道 / 扫描范围 / 首数 / 耗时 / 来源 / 原始错误。
 private struct NASDiagnosticsCard: View {
     @ObservedObject var nas: NASService
-    @State private var expanded = false
+    @State private var expanded: Bool
+
+    init(nas: NASService, initiallyExpanded: Bool = false) {
+        self.nas = nas
+        self._expanded = State(initialValue: initiallyExpanded)
+    }
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
