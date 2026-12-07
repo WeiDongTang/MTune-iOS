@@ -5,8 +5,7 @@
 - 每次构建同步递增 `CURRENT_PROJECT_VERSION`（内部构建号 build number）。
 - 当前版本：**2.1.1（build 1）**。
 - 版本号在 `project.yml` 的 `targets.MTune.settings.base` 中手动维护；CI 不自动改版本号，只按约定读取。
-- `2.0` 分支作为当前开发主线，版本号从 **2.0.0** 起算；`main` 分支保留原 v3.3.12 稳定版不动，
-  由用户决定何时合并。
+- 所有代码在 `main` 分支上开发与发布。
 
 ## 构建与产物
 
