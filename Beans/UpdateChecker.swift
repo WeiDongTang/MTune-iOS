@@ -26,14 +26,29 @@ struct UpdateChecker {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
 
+    static var isSuppressed: Bool {
+        UserDefaults.standard.string(forKey: suppressedVersionKey) == currentVersion
+    }
+
     static func checkIfNeeded() async -> ReleaseInfo? {
-        // 原项目更新服务已停用，不在启动时请求其服务器 / GitHub。
-        return nil
+        // 启动时静默检查：仅在「有新版本且当前版本未被用户忽略」时返回更新信息。
+        // 网络失败 / 无新版 / 已被忽略均返回 nil，不打扰用户。
+        guard !isSuppressed else { return nil }
+        guard let latest = try? await fetchLatest() else { return nil }
+        guard isNewer(latest.version, than: currentVersion) else { return nil }
+        return latest
     }
 
     static func checkNow() async -> CheckResult {
-        // 更新服务已停用：直接返回「已是最新版本」，不发任何网络请求。
-        return .upToDate
+        do {
+            let latest = try await fetchLatest()
+            if isNewer(latest.version, than: currentVersion) {
+                return .update(latest)
+            }
+            return .upToDate
+        } catch {
+            return .failed
+        }
     }
 
     static func suppress(version: String) {
@@ -42,31 +57,87 @@ struct UpdateChecker {
     }
 
     static func fetchLatest() async throws -> ReleaseInfo {
-        throw URLError(.notConnectedToInternet)
+        let url = URL(string: "https://api.github.com/repos/\(repoPath)/releases/latest")!
+        let payload: GitHubReleasePayload = try await fetch(url)
+        return releaseInfo(from: payload)
     }
 
     static func fetchHistory() async throws -> [ReleaseInfo] {
-        return []
+        let url = URL(string: "https://api.github.com/repos/\(repoPath)/releases?per_page=50")!
+        let payloads: [GitHubReleasePayload] = try await fetch(url)
+        return payloads
+            .filter { !$0.draft && !$0.prerelease }
+            .filter { payload in
+                // 只保留不低于最低记录版本、且是当前项目的正式版本（tag 以 v 开头）。
+                guard let tag = payload.tagName, tag.hasPrefix("v") else { return false }
+                let ver = String(tag.dropFirst())
+                return isNewerOrEqual(ver, than: minimumHistoryVersion)
+            }
+            .map { releaseInfo(from: $0) }
     }
 
+    private static func fetch<T: Decodable>(_ url: URL) async throws -> T {
+        var request = URLRequest(url: url)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("MTune/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
 
-
-
-
-
-
-    private static func releaseInfo(from payload: ServerUpdatePayload) -> ReleaseInfo {
-        let assetURL = payload.ipaURL.flatMap(URL.init(string:))
+    private static func releaseInfo(from payload: GitHubReleasePayload) -> ReleaseInfo {
+        let version = payload.tagName.map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 } ?? currentVersion
+        let assetURL = payload.assets
+            .map { $0.browserDownloadURL }
+            .first { $0.hasSuffix(".ipa") }
+            .flatMap(URL.init(string:))
         return ReleaseInfo(
-            version: payload.version,
-            name: payload.title.isEmpty ? "MTune \(payload.version)" : payload.title,
-            body: payload.notes.joined(separator: "\n"),
-            htmlURL: assetURL ?? releasePageURL,
+            version: version,
+            name: payload.name ?? "MTune \(version)",
+            body: cleanedBody(payload.body ?? ""),
+            htmlURL: URL(string: payload.htmlURL) ?? releasePageURL,
             assetURL: assetURL,
-            notesImageURL: payload.notesImageURL.flatMap(URL.init(string:)),
-            notesTextColorHex: payload.notesTextColor
+            notesImageURL: nil,
+            notesTextColorHex: nil
         )
     }
+
+    /// 把 Release 正文里的元信息（版本 / 提交 / 构建号 / SHA / 签名说明等）剔除，
+    /// 只保留「本次版本更新内容」的正文部分，供 App 内更新日志展示。
+    private static func cleanedBody(_ body: String) -> String {
+        let lines = body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let metaPrefixes = [
+            "版本：", "提交：", "构建号：", "SHA-256：", "签名：",
+            "本文件为", "版本:", "提交:", "构建号:", "SHA-256:", "签名:"
+        ]
+        var result: [String] = []
+        var inContent = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" {
+                // 遇到分隔符说明正文已结束，停止收集。
+                if inContent { break }
+                continue
+            }
+            if trimmed.hasPrefix("## 本次版本更新内容") || trimmed.hasPrefix("## ") {
+                inContent = true
+                continue
+            }
+            if !inContent { continue }
+            if metaPrefixes.contains(where: { trimmed.hasPrefix($0) }) { continue }
+            result.append(line)
+        }
+        let cleaned = result
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? body : cleaned
+    }
+
+
+
+
 
     static func isNewer(_ remote: String, than current: String) -> Bool {
         func parts(_ v: String) -> [Int] {
@@ -83,56 +154,11 @@ struct UpdateChecker {
         return false
     }
 
-}
-
-private struct ServerUpdatePayload: Decodable {
-    let version: String
-    let title: String
-    let notes: [String]
-    let ipaURL: String?
-    let notesImageURL: String?
-    let notesTextColor: String?
-
-    enum CodingKeys: String, CodingKey {
-        case version
-        case title
-        case notes
-        case ipaURL = "ipa_url"
-        case notesImageURL = "notes_image_url"
-        case notesTextColor = "notes_text_color"
+    static func isNewerOrEqual(_ remote: String, than current: String) -> Bool {
+        if remote == current { return true }
+        return isNewer(remote, than: current)
     }
 
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decodeIfPresent(String.self, forKey: .version) ?? ""
-        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
-        ipaURL = try container.decodeIfPresent(String.self, forKey: .ipaURL)
-        notesImageURL = try container.decodeIfPresent(String.self, forKey: .notesImageURL)
-        notesTextColor = try container.decodeIfPresent(String.self, forKey: .notesTextColor)
-        if let values = try? container.decode([String].self, forKey: .notes) {
-            notes = values
-        } else if let value = try? container.decode(String.self, forKey: .notes) {
-            notes = value.isEmpty ? [] : [value]
-        } else {
-            notes = []
-        }
-    }
-}
-
-private struct ServerUpdateHistoryPayload: Decodable {
-    let latest: ServerUpdatePayload?
-    let updates: [ServerUpdatePayload]
-
-    enum CodingKeys: String, CodingKey {
-        case latest
-        case updates
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        latest = try container.decodeIfPresent(ServerUpdatePayload.self, forKey: .latest)
-        updates = try container.decodeIfPresent([ServerUpdatePayload].self, forKey: .updates) ?? []
-    }
 }
 
 private struct GitHubReleasePayload: Decodable {
