@@ -863,7 +863,7 @@ private struct PlayerSettingsLiquidGlass<S: Shape>: View {
 
 // MARK: - 下载文件分享（Identifiable 包装，供 sheet(item:) 使用）
 
-private struct OfficialPlaylistPickerSheet: View {
+struct OfficialPlaylistPickerSheet: View {
     let source: SongSource
     let mode: PlayerView.OfficialPlaylistMode
     let playlists: [Playlist]
