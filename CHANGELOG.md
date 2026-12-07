@@ -1,5 +1,36 @@
 # MTune 更新日志
 
+## 2.0.0 (build 1)（2026-12-07）
+
+**本版主题**：代码架构重构，零行为改变。功能与 3.3.12 完全一致，仅内部工程结构优化。
+
+### 新增功能
+
+- 无（本版为纯重构，不引入新功能，行为与 v3.3.12 保持一致）。
+
+### 修复内容
+
+- 无（本版为纯重构，不涉及缺陷修复）。
+
+### 工程改进
+
+- 拆分三个超大 SwiftUI 视图文件，降低单文件复杂度，提升可维护性：
+  - `PlayerView.swift`：7286 行 → 5505 行，拆出进度条/旋转、歌词区、设置面板、分享组件；
+  - `ProfileView.swift`：5325 行 → 4741 行，拆出均衡器、系统选择器；
+  - `DiscoverView.swift`：3342 行 → 2467 行，拆出榜单详情组、共享 Sheet 背景。
+- 新增 8 个职责单一的文件（`PlayerSeekBar.swift`、`PlayerLyricsSection.swift`、
+  `PlayerSettingsSheet.swift`、`PlayerShareComponents.swift`、`ProfileEqualizerView.swift`、
+  `ProfilePickers.swift`、`DiscoverChartDetailViews.swift`、`BeansProfileSheetBackground.swift`）。
+- 将跨文件引用的 `private` 类型改为 `internal`（`OfficialPlaylistMode`、`LyricCenterPreferenceKey`、
+  `LegacyLayoutSlider`、`OfficialPlaylistPickerSheet`），消除 Swift 文件级可见性导致的编译问题。
+- 发布策略调整：每个版本独立发布、永久保留，Release 正文自动附带本版本更新内容。
+
+### 升级说明
+
+- 本版功能与 v3.3.12 完全一致，可作为原 3.3.12 的替代版本；如遇问题可随时回退到 `v3.3.12-build17` 存档。
+
+---
+
 ## 3.3.12 (build 17)（2026-11-20）
 
 **本版主题**：通过链接添加的第三方音源支持就地更新。最低系统仍 iOS 16.0，Server 端无需重新部署，
