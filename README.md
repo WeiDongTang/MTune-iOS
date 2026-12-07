@@ -4,7 +4,7 @@
 
 - 最低支持 iOS 16.0，适配 iPhone / iPad 与 CarPlay。
 - 当前版本 **2.1.1（build 1）**。
-- 面向「音乐主要存在自家 NAS 里」的用户：装上即可连接 NAS 播放，也可按需接入第三方音源、下载到本地。
+- 基于开源项目 [Beans-Music](https://github.com/XIaodou0416/Beans-Music)（MIT）修改而来，面向「音乐主要存在自家 NAS 里」的用户：装上即可连接 NAS 播放，也可按需接入第三方音源、下载到本地。
 
 ---
 
@@ -33,7 +33,13 @@
 
 ## 引用与来源声明
 
-本项目基于 MIT 许可的开源音乐播放器重构，并参考、改编了以下开源项目。特此单独列出：
+本项目是在开源项目 **Beans-Music** 的基础上逐步修改而来，并参考、改编了以下开源项目。特此单独列出：
+
+### 上游项目（本项目直接修改来源）
+
+| 项目 | 仓库 | 许可 | 说明 |
+|---|---|---|---|
+| **Beans-Music** | https://github.com/XIaodou0416/Beans-Music | MIT | 本项目的基础代码。基于其早期兼容 iOS 15 / 16 的版本（v1.6.6 附近，原作者内部版本号记为 1.6.5.1）逐步修改而来，后续在其上新增了 NAS 曲库、第三方音源更新、下载管理、本地化等能力 |
 
 ### 作为协议 / 实现依据的项目
 
@@ -86,8 +92,9 @@ NAS 曲目统一映射为 `Song.nasItem`，复用全部播放 UI；播放走自�
 
 ## 许可
 
-本项目主体采用 **MIT 许可**（完整版权与许可声明见 `LICENSE`）。
+本项目主体采用 **MIT 许可**（完整版权与许可声明见 `LICENSE`），与上游项目 Beans-Music 保持一致。
 
+- 上游项目 [Beans-Music](https://github.com/XIaodou0416/Beans-Music)（MIT）的版权与许可声明保留于 `LICENSE`。
 - NAS 客户端与播放层参考 Primuse（AGPL-3.0）的协议实现重新编写，Primuse 的许可声明适用于其中受保护的部分。
 - UI / 交互层改编自 Moumusic（LGPL-3.0）、kumone（GPL-3.0 / LGPL-3.0）、ShipSwift（MIT）、DuoLikeAnimation（MIT）等，详见 `THIRD_PARTY_NOTICES.md`。
 

@@ -1,6 +1,6 @@
 # MTune 功能清单
 
-> 基于开源音乐播放器（MIT）重构，并参考 Primuse、Moumusic 等开源项目；最低运行系统 **iOS 16.0**；当前版本 **2.1.1（build 1）**。以下为当前工程实际具备的能力。
+> 基于开源项目 [Beans-Music](https://github.com/XIaodou0416/Beans-Music)（MIT）修改而来，并参考 Primuse、Moumusic 等开源项目；最低运行系统 **iOS 16.0**；当前版本 **2.1.1（build 1）**。以下为当前工程实际具备的能力。
 
 ## 一、NAS 连接（群晖 / 飞牛 / 通用协议）
 
