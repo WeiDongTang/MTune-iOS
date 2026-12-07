@@ -3,7 +3,7 @@ import Foundation
 struct UpdateChecker {
     static let repoPath = "WeiDongTang/MTune-iOS"
     static let releasePageURL = URL(string: "https://github.com/\(repoPath)/releases/latest")!
-    private static let minimumHistoryVersion = "1.6.5"
+    private static let minimumHistoryVersion = "2.0.0"
     private static let suppressedVersionKey = "beans.updateCheck.suppressedVersion"
 
     struct ReleaseInfo {
@@ -70,8 +70,7 @@ struct UpdateChecker {
             .filter { payload in
                 // 只保留不低于最低记录版本、且是当前项目的正式版本（tag 以 v 开头）。
                 guard let tag = payload.tagName, tag.hasPrefix("v") else { return false }
-                let ver = String(tag.dropFirst())
-                return isNewerOrEqual(ver, than: minimumHistoryVersion)
+                return isNewerOrEqual(cleanVersion(tag), than: minimumHistoryVersion)
             }
             .map { releaseInfo(from: $0) }
     }
@@ -88,7 +87,7 @@ struct UpdateChecker {
     }
 
     private static func releaseInfo(from payload: GitHubReleasePayload) -> ReleaseInfo {
-        let version = payload.tagName.map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 } ?? currentVersion
+        let version = cleanVersion(payload.tagName)
         let assetURL = payload.assets
             .map { $0.browserDownloadURL }
             .first { $0.hasSuffix(".ipa") }
@@ -102,6 +101,17 @@ struct UpdateChecker {
             notesImageURL: nil,
             notesTextColorHex: nil
         )
+    }
+
+    /// 把 tag 名（如 v2.1.1-build1）归一为纯净版本号（2.1.1），
+    /// 去掉 v 前缀与 -build 后缀，便于展示与版本比较。
+    private static func cleanVersion(_ tagName: String?) -> String {
+        guard let tag = tagName else { return currentVersion }
+        var value = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        if let dash = value.firstIndex(of: "-") {
+            value = String(value[..<dash])
+        }
+        return value.isEmpty ? currentVersion : value
     }
 
     /// 把 Release 正文里的元信息（版本 / 提交 / 构建号 / SHA / 签名说明等）剔除，
