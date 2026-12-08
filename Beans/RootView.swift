@@ -24,43 +24,39 @@ enum RootTab: String, CaseIterable, Identifiable {
     }
 
     func icon(for style: BeansTabIconStyle) -> String {
-        if style == .appleMusic {
+        // 三套样式各自成体系，全部使用 SF Symbols，保证粗细 / 风格 / 大小协调统一；
+        // 每个 Tab 在三种样式下都有差异化图标（含 NAS），切换样式时整体跟随变化。
+        switch style {
+        case .appleMusic:
+            // 实心填充风（延续原 Apple Music 风格底栏的视觉重量）
             switch self {
             case .discover: return "house.fill"
             case .playlists: return "dot.radiowaves.left.and.right"
             case .library: return "music.note.list"
             case .nas: return "externaldrive.connected.to.line.below.fill"
-            case .profile: return "person.crop.circle"
+            case .profile: return "person.crop.circle.fill"
             case .search: return "magnifyingglass"
             }
-        }
-        if style == .rounded {
+        case .rounded:
+            // 圆润风：优先带 .circle 的变体
             switch self {
             case .discover: return "house.circle"
             case .playlists: return "rectangle.grid.2x2"
             case .library: return "music.note.list"
-            case .nas: return "externaldrive.connected.to.line.below"
+            case .nas: return "externaldrive"
             case .profile: return "person.circle"
             case .search: return "magnifyingglass.circle"
             }
-        }
-        switch self {
-        case .discover: return "house"
-        case .playlists: return "square.grid.2x2"
-        case .library: return "music.note.list"
-        case .nas: return "externaldrive.connected.to.line.below"
-        case .profile: return "person.crop.circle"
-        case .search: return "magnifyingglass"
-        }
-    }
-
-    func assetName(for style: BeansTabIconStyle) -> String? {
-        guard style == .appleMusic else { return nil }
-        switch self {
-        case .discover: return "BottomHome"
-        case .playlists: return "BottomBroadcast"
-        case .library: return "BottomLibrary"
-        case .nas, .profile, .search: return nil
+        case .sfSymbols:
+            // 线条风
+            switch self {
+            case .discover: return "house"
+            case .playlists: return "square.grid.2x2"
+            case .library: return "music.note.list"
+            case .nas: return "externaldrive.connected.to.line.below"
+            case .profile: return "person.crop.circle"
+            case .search: return "magnifyingglass"
+            }
         }
     }
 
@@ -625,8 +621,7 @@ struct RootView: View {
                         GlassTabBar.Item(
                             tab: $0,
                             title: LocalizedStringKey($0.title),
-                            icon: $0.icon(for: tabIconStyle),
-                            assetName: $0.assetName(for: tabIconStyle)
+                            icon: $0.icon(for: tabIconStyle)
                         )
                     },
                     selection: $selection,
@@ -821,18 +816,10 @@ struct RootView: View {
         } icon: {
             // SF Symbol 的字形高度差异很大（如 externaldrive 明显大于 house），
             // 统一按固定包围盒缩放，保证所有 Tab 图标视觉大小一致。
-            if let assetName = tab.assetName(for: tabIconStyle) {
-                Image(assetName)
-                    .resizable()
-                    .renderingMode(.template)
-                    .scaledToFit()
-                    .frame(width: 25, height: 25)
-            } else {
-                Image(systemName: tab.icon(for: tabIconStyle))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 25, height: 25)
-            }
+            Image(systemName: tab.icon(for: tabIconStyle))
+                .resizable()
+                .scaledToFit()
+                .frame(width: 25, height: 25)
         }
     }
 
@@ -1177,18 +1164,10 @@ struct RootView: View {
             selectTab(tab)
         } label: {
             HStack(spacing: 14) {
-                if let assetName = tab.assetName(for: tabIconStyle) {
-                    Image(assetName)
-                        .resizable()
-                        .renderingMode(.template)
-                        .scaledToFit()
-                        .frame(width: 25, height: 25)
-                } else {
-                    Image(systemName: tab.icon(for: tabIconStyle))
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 25, height: 25)
-                }
+                Image(systemName: tab.icon(for: tabIconStyle))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 25, height: 25)
 
                 if tabLabelsVisible {
                     Text(LocalizedStringKey(tab.title))
@@ -1644,7 +1623,6 @@ private struct GlassTabBar: View {
         let tab: RootTab
         let title: LocalizedStringKey
         let icon: String
-        let assetName: String?
         var id: RootTab { tab }
     }
 
@@ -1705,21 +1683,13 @@ private struct GlassTabBar: View {
     private func itemLabel(_ item: Item) -> some View {
         let isSelected = selection == item.tab
         return VStack(spacing: 3) {
-            if let assetName = item.assetName {
-                Image(assetName)
-                    .resizable()
-                    .renderingMode(.template)
-                    .scaledToFit()
-                    .frame(width: iconSize, height: iconSize)
-            } else {
-                // SF Symbol 统一按固定包围盒缩放，保证各 Tab 图标视觉大小一致；
-                // 选中态沿用实心变体，与原视觉一致。
-                Image(systemName: item.icon)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: iconSize, height: iconSize)
-                    .symbolVariant(isSelected && !isRoundedStyle ? .fill : .none)
-            }
+            // SF Symbol 统一按固定包围盒缩放，保证各 Tab 图标视觉大小一致；
+            // 选中态沿用实心变体，与原视觉一致。
+            Image(systemName: item.icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: iconSize, height: iconSize)
+                .symbolVariant(isSelected && !isRoundedStyle ? .fill : .none)
             if labelsVisible {
                 Text(item.title)
                     .font(.system(size: 10, weight: .semibold))

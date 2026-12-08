@@ -15,7 +15,7 @@ struct QueueView: View {
                 } else {
                     let songs = player.queue
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
                             Text("接下来 (\(songs.count) 首)")
                                 .font(BeansFont.appFont(13, .semibold))
                                 .foregroundStyle(Color.beansComment)
@@ -25,6 +25,8 @@ struct QueueView: View {
 
                             // 使用位置索引而不是歌曲 identityKey。播放队列允许同一首歌
                             // 重复出现，低系统的 SwiftUI List 在重复 ID 下容易直接崩溃。
+                            // LazyVStack 只实例化可视区内的行，长队列不再一次性全量创建，
+                            // 消除滚动 / 增删时的明显卡顿。
                             ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
                                 row(song, index: index)
                                     .padding(.horizontal, 8)
