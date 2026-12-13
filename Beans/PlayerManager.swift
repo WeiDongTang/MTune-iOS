@@ -191,6 +191,10 @@ final class PlayerManager: NSObject, ObservableObject {
     private var qqThirdPartyFallbackSongKey: String?
     private var playbackConfirmationWorkItem: DispatchWorkItem?
     private var playbackStallWorkItem: DispatchWorkItem?
+    /// NAS 播放启动看门狗：AVPlayer 若长时间停在 .unknown（既没 readyToPlay
+    /// 也没 failed），resourceLoader 可能从未发起请求，lastError 永远是 nil；
+    /// 由看门狗主动判定失败，避免「点击后一直没反应、无任何提示」。
+    private var nasStartupWatchdogWorkItem: DispatchWorkItem?
     /// 提前解析下一首第三方地址，切歌时直接命中 UnblockService 的短缓存。
     private var thirdPartyPrefetchTask: Task<Void, Never>?
     private static let nowPlayingArtworkCache = NSCache<NSURL, UIImage>()
@@ -828,6 +832,8 @@ final class PlayerManager: NSObject, ObservableObject {
         failureAutoSkipWorkItem = nil
         playbackStallWorkItem?.cancel()
         playbackStallWorkItem = nil
+        nasStartupWatchdogWorkItem?.cancel()
+        nasStartupWatchdogWorkItem = nil
         thirdPartyPrefetchTask?.cancel()
         thirdPartyPrefetchTask = nil
         qqThirdPartyFallbackSongKey = nil
@@ -1529,6 +1535,32 @@ final class PlayerManager: NSObject, ObservableObject {
         self.player = player
         configureEqualizer(for: item)
         playbackConfirmed = false
+        // NAS 启动看门狗：外网 5006 端口未映射 / 会话绑定源 IP 时，AVPlayer
+        // 可能停在 .unknown，既不出 readyToPlay 也不出 failed，resourceLoader
+        // 请求也迟迟不发起，8 秒 stall 看门狗只监听 waitingToPlayAtSpecifiedRate，
+        // 覆盖不到这种「完全没反应」。这里在 player 就绪后启动一个超时看门狗。
+        if let nasLoader {
+            nasStartupWatchdogWorkItem?.cancel()
+            let watchdog = DispatchWorkItem { [weak self] in
+                guard let self,
+                      self.player === player,
+                      let item = self.player?.currentItem,
+                      self.currentSong?.identityKey == loadedSong.identityKey,
+                      item.status == .unknown,
+                      !self.playbackConfirmed else { return }
+                let detail = nasLoader.lastError()
+                self.finishUnrecoverablePlaybackFailure(
+                    song: loadedSong,
+                    reason: detail ?? "NAS 播放地址连接超时，未收到响应",
+                    message: beansLocalized(
+                        "NAS 播放失败：\(detail ?? "无法连接 NAS，请检查外网端口映射（Audio Station 5001 / WebDAV 5006）或网络连接")",
+                        "NAS playback failed: \(detail ?? "Unable to reach NAS. Check port forwarding (Audio Station 5001 / WebDAV 5006) or your network")"
+                    )
+                )
+            }
+            nasStartupWatchdogWorkItem = watchdog
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: watchdog)
+        }
         itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard let self else { return }
             self.performOnMain { [weak self] in
@@ -1624,9 +1656,10 @@ final class PlayerManager: NSObject, ObservableObject {
                         if !isThirdParty && self.retryQQOfficialIfNeeded() { return }
                         if !isThirdParty && self.fallbackQQToThirdPartyIfNeeded() { return }
                         if self.retryKugouAtStandardIfNeeded(error: item.error) { return }
+                        let nasDetail = nasLoader?.lastError()
                         self.finishUnrecoverablePlaybackFailure(
                             song: loadedSong,
-                            reason: "播放地址长时间未响应"
+                            reason: nasDetail ?? "播放地址长时间未响应"
                         )
                     }
                     self.playbackStallWorkItem = stall
@@ -2163,6 +2196,8 @@ final class PlayerManager: NSObject, ObservableObject {
         failureAutoSkipWorkItem = nil
         playbackStallWorkItem?.cancel()
         playbackStallWorkItem = nil
+        nasStartupWatchdogWorkItem?.cancel()
+        nasStartupWatchdogWorkItem = nil
         playbackConfirmed = false
         pendingThirdPartyVIPNotice = nil
         lastPublishedProgress = -1

@@ -85,7 +85,8 @@ enum ChangelogStore {
             ],
             fixes: [
                 "修复底部标签栏 NAS 图标与其他图标大小明显不一致",
-                "修复 NAS 页面下拉刷新时头部控件跟随滚动"
+                "修复 NAS 页面下拉刷新时头部控件跟随滚动",
+                "修复 NAS 外网播放失败时无任何提示：补启动超时看门狗与连接错误透传，明确提示端口映射（Audio Station 5001 / WebDAV 5006）"
             ]
         ),
         VersionLog(

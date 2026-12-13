@@ -8,6 +8,7 @@ enum NASStreamError: LocalizedError {
     case serverMessage(String)
     case invalidResponse
     case cancelled
+    case unreachable(String)
 
     var errorDescription: String? {
         switch self {
@@ -21,6 +22,8 @@ enum NASStreamError: LocalizedError {
             return "NAS 播放地址未返回可识别的音频数据"
         case .cancelled:
             return "NAS 播放已取消"
+        case .unreachable(let host):
+            return "无法连接 NAS（\(host)）。请检查外网端口映射：Audio Station 需映射 5001，WebDAV 需映射 5006，并确认 DDNS 解析与网络可达"
         }
     }
 }
@@ -235,7 +238,15 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
 
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let urlError as URLError where !urlError.isCancelled {
+            // 连接超时 / 无法连接 / 网络中断等底层错误，转成带端口映射提示的友好文案，
+            // 让 UI 明确告诉用户「外网 5006 未映射」这类根因，而不是一句无信息量的「加载失败」。
+            throw NASStreamError.unreachable(pb.url.host ?? "unknown")
+        }
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 200
         if status >= 400 { throw NASStreamError.http(status) }
