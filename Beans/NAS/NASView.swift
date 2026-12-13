@@ -406,6 +406,8 @@ private struct NASFolderEntryRow: View {
             } label: {
                 NASFolderRow(name: name, count: count)
             }
+            // 箭头与文字同主色，避免根页面 ScrollView 里出现蓝色链接样式。
+            .foregroundStyle(.primary)
         case .song(let item):
             NASRow(item: item) {
                 onPlay(item, NASFolderBrowser(items: items).songs(in: path))
@@ -426,7 +428,9 @@ private struct NASFolderRow: View {
                 .background(Color.beansAmber.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
                 .foregroundStyle(Color.beansAmber)
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.body).lineLimit(1)
+                // 显式主色：根页面在 ScrollView 里用 NavigationLink，
+                // 默认会把文字染成链接蓝；子文件夹页在 List 里是主色，需统一。
+                Text(name).font(.body).foregroundStyle(.primary).lineLimit(1)
                 Text("\(count) 首").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
