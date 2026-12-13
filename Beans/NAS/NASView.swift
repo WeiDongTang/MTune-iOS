@@ -499,9 +499,10 @@ private enum NASArtworkCache {
               (200...299).contains(http.statusCode) else { return nil }
         // JPEG/PNG 解码是 CPU 密集操作，滚列表时逐张在主线程解码会掉帧，
         // 这里移到后台线程解码后再进缓存。
-        guard let image = await Task.detached(priority: .userInitiated) {
+        let decoded = await Task.detached(priority: .userInitiated) {
             UIImage(data: data)
-        }.value else { return nil }
+        }.value
+        guard let image = decoded else { return nil }
         images.setObject(image, forKey: key)
         return image
     }
