@@ -53,6 +53,10 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     private var probe: Probe?
     private var invalidated = false
     private var lastErrorMessage: String?
+    /// 播放诊断：AVPlayer 到底有没有发起数据请求、是否有请求仍在途。
+    /// 看门狗据此区分「播放器没发请求」和「请求发出但服务端无响应」。
+    private var requestStartedCount = 0
+    private var inFlightCount = 0
 
     init(playback: NASPlayback,
          refresh: @escaping @MainActor () async throws -> NASPlayback) {
@@ -84,6 +88,14 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     func lastError() -> String? {
         lock.lock(); defer { lock.unlock() }
         return lastErrorMessage
+    }
+
+    /// 播放诊断快照：已发起的请求数与仍在途的请求数（线程安全）。
+    /// requests == 0 → AVPlayer 根本没走 resourceLoader；
+    /// inFlight > 0 → 请求已发出但服务端迟迟不回（端口通、响应慢或被挂起）。
+    func requestDiagnostics() -> (requests: Int, inFlight: Int) {
+        lock.lock(); defer { lock.unlock() }
+        return (requestStartedCount, inFlightCount)
     }
 
     private func isInvalidated() -> Bool {
@@ -125,6 +137,15 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
 
     private func fulfill(_ request: AVAssetResourceLoadingRequest) async {
         guard !request.isCancelled, !request.isFinished, !isInvalidated() else { return }
+        lock.lock()
+        requestStartedCount += 1
+        inFlightCount += 1
+        lock.unlock()
+        defer {
+            lock.lock()
+            inFlightCount -= 1
+            lock.unlock()
+        }
         do {
             let chunk = try await load(request)
             guard !request.isCancelled, !request.isFinished, !isInvalidated() else { return }

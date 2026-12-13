@@ -1549,13 +1549,33 @@ final class PlayerManager: NSObject, ObservableObject {
                       item.status == .unknown,
                       !self.playbackConfirmed else { return }
                 let detail = nasLoader.lastError()
+                let diag = nasLoader.requestDiagnostics()
+                // 分层定位：没发请求（播放器层问题）/ 在途无响应（服务端层问题）。
+                let fallbackReason: String
+                let fallbackMessage: String
+                if diag.requests == 0 {
+                    fallbackReason = "NAS 播放器未发起任何数据请求"
+                    fallbackMessage = "NAS 播放失败：播放器 12 秒内未发起数据请求。请到「连接详情」确认通道，或反馈此提示以便定位"
+                } else if diag.inFlight > 0 {
+                    fallbackReason = "NAS 播放地址连接超时，请求已发出但服务端未返回数据（Audio Station 5001 列库正常时通常是取流端点无响应）"
+                    fallbackMessage = "NAS 播放失败：直链请求已发出但 12 秒内无数据返回。列曲库正常说明端口可达，请确认 Audio Station 的转码/取流权限，或反馈此提示"
+                } else {
+                    fallbackReason = "NAS 播放地址连接超时，未收到响应"
+                    fallbackMessage = "NAS 播放失败：\(detail ?? "无法连接 NAS，请检查外网端口映射或网络连接")"
+                }
+                let zhMessage: String
+                let enMessage: String
+                if let detail {
+                    zhMessage = "NAS 播放失败：\(detail)"
+                    enMessage = "NAS playback failed: \(detail)"
+                } else {
+                    zhMessage = fallbackMessage
+                    enMessage = "NAS playback failed: \(fallbackReason)"
+                }
                 self.finishUnrecoverablePlaybackFailure(
                     song: loadedSong,
-                    reason: detail ?? "NAS 播放地址连接超时，未收到响应",
-                    message: beansLocalized(
-                        "NAS 播放失败：\(detail ?? "无法连接 NAS，请检查外网端口映射（Audio Station 5001 / WebDAV 5006）或网络连接")",
-                        "NAS playback failed: \(detail ?? "Unable to reach NAS. Check port forwarding (Audio Station 5001 / WebDAV 5006) or your network")"
-                    )
+                    reason: detail ?? fallbackReason,
+                    message: beansLocalized(zhMessage, enMessage)
                 )
             }
             nasStartupWatchdogWorkItem = watchdog
