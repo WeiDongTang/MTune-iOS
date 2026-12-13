@@ -103,23 +103,26 @@ struct NASView: View {
         }
     }
 
-    // MARK: - 主内容（v2.1.1 build 11 整体重排）
-    /// 顶部控制区（搜索 + 分段 + 状态）收为一个紧凑整体；
-    /// 内容区套与子文件夹页（NASFolderPage）一致的 insetGrouped 卡片样式，
-    /// 根页面与点进文件夹后的页面视觉统一。
+    // MARK: - 主内容（v2.1.1 build 13 整体重排）
+    /// 根页面与子文件夹页（NASFolderPage）同构：都用原生 List(.insetGrouped)，
+    /// 让系统统一管理行的左右内边距、分隔线、箭头位置，两页视觉完全一致。
+    /// 顶部控制区（搜索 + 分段 + 状态）作为列表第一个 Section 随内容一起滚动。
 
     private var mainContent: some View {
-        ScrollView {
-            LazyVStack(spacing: 12) {
+        List {
+            Section {
                 controlHeader
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
 
-                if browseMode == .folders && query.isEmpty {
-                    folderContent
-                } else {
-                    songsContent
-                }
+            if browseMode == .folders && query.isEmpty {
+                folderContent
+            } else {
+                songsContent
             }
         }
+        .listStyle(.insetGrouped)
         .refreshable { await nas.refresh() }
     }
 
@@ -144,72 +147,44 @@ struct NASView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-    }
-
-    /// 与子文件夹页一致的分组卡片容器（insetGrouped 风格）。
-    @ViewBuilder
-    private func groupedCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .background(Color(uiColor: .secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.horizontal, 16)
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder
     private var folderContent: some View {
         let browser = NASFolderBrowser(items: nas.items)
-        let entries = browser.entries(at: browser.root)
-        VStack(spacing: 6) {
-            countHeader("共 \(nas.items.count) 首")
-            groupedCard {
-                ForEach(entries) { entry in
-                    NASFolderEntryRow(entry: entry, items: nas.items, path: browser.root) { item, context in
-                        let songs = context.map { $0.asSong() }
-                        guard let idx = context.firstIndex(of: item) else { return }
-                        player.play(songs: songs, startAt: idx)
-                    }
-                    Divider()
-                        .padding(.leading, 72)
+        Section {
+            ForEach(browser.entries(at: browser.root)) { entry in
+                NASFolderEntryRow(entry: entry, items: nas.items, path: browser.root) { item, context in
+                    let songs = context.map { $0.asSong() }
+                    guard let idx = context.firstIndex(of: item) else { return }
+                    player.play(songs: songs, startAt: idx)
                 }
             }
+        } header: {
+            Text("共 \(nas.items.count) 首")
         }
     }
 
     private var songsContent: some View {
-        VStack(spacing: 6) {
-            countHeader("共 \(filtered.count) 首")
-            groupedCard {
-                ForEach(visibleSongs) { item in
-                    NASRow(item: item) { play(item, in: filtered) }
-                    Divider()
-                        .padding(.leading, 70)
-                }
-
-                if filtered.count > visibleCount {
-                    Button {
-                        visibleCount += pageSize
-                    } label: {
-                        Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                    }
-                    .foregroundStyle(Color.beansAmber)
-                }
+        Section {
+            ForEach(visibleSongs) { item in
+                NASRow(item: item) { play(item, in: filtered) }
             }
-        }
-    }
 
-    private func countHeader(_ text: String) -> some View {
-        HStack {
-            Text(text)
-            Spacer()
+            if filtered.count > visibleCount {
+                Button {
+                    visibleCount += pageSize
+                } label: {
+                    Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                }
+                .foregroundStyle(Color.beansAmber)
+            }
+        } header: {
+            Text("共 \(filtered.count) 首")
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 20)
     }
 
     // MARK: - 子视图
