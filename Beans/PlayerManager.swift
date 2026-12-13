@@ -1837,14 +1837,23 @@ final class PlayerManager: NSObject, ObservableObject {
         finalizedFailureSongKey = failedSong.identityKey
         let shouldAutoSkip = defaults.object(forKey: autoSkipOnFailureKey) as? Bool ?? true
         let failureMessage: String
+        // NAS 曲目保留具体原因（错误码 / 端口映射 / 会话失效），不套通用分类文案。
+        // 此前自动切歌分支走 playbackFailureMessage 的按关键词归类，把
+        // 「NAS 会话已失效（错误码 150）」这类关键信息吞成一句「音源请求超时」。
+        let detailText: String
+        if failedSong.nasItem != nil {
+            detailText = reason
+        } else {
+            detailText = playbackFailureMessage(for: failedSong, reason: reason)
+        }
         if shouldAutoSkip && queue.count > 1 {
             failureMessage = beansLocalized(
-                "播放失败：\(playbackFailureMessage(for: failedSong, reason: reason))，已自动切换到下一首",
+                "播放失败：\(detailText)，已自动切换到下一首",
                 "Playback failed: \(playbackFailureMessage(for: failedSong, reason: reason, english: true)). Switched to the next song automatically."
             )
         } else {
             failureMessage = message ?? beansLocalized(
-                "播放失败：\(playbackFailureMessage(for: failedSong, reason: reason))",
+                "播放失败：\(detailText)",
                 "Playback failed: \(playbackFailureMessage(for: failedSong, reason: reason, english: true))"
             )
         }
