@@ -23,7 +23,7 @@ enum NASStreamError: LocalizedError {
         case .cancelled:
             return "NAS 播放已取消"
         case .unreachable(let host):
-            return "无法连接 NAS（\(host)）。请检查外网端口映射：Audio Station 需映射 5001，WebDAV 需映射 5006，并确认 DDNS 解析与网络可达"
+            return "无法连接 NAS（\(host)）。请检查外网端口映射与 DDNS 解析，并确认网络可达"
         }
     }
 }
@@ -37,6 +37,11 @@ enum NASStreamError: LocalizedError {
 /// HTTP 状态校验、二进制端点回 JSON 错误体的识别、会话失效重解析、Range 支持、
 /// Content-Type / Content-Length 填充。所有服务（群晖 AS / WebDAV / 飞牛 / Subsonic）
 /// 都走同一条链路，鉴权头每次请求都由我们自己注入，不再依赖播放器。
+///
+/// 流式交付（build 8）：此前用 `URLSession.data(for:)` 把**整个响应体缓冲完**
+/// 才交给 AVPlayer —— 内网带宽高感知不到，手机流量下载整首 FLAC 要十几秒，
+/// 表现为「点击后一直没反应」。现改为 URLSessionDataDelegate 逐块接收、
+/// 逐块 respond，播放器拿到开头几块即出声（primuse「边下边解」同款）。
 final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
 
     /// 自定义 scheme：只要不是 http/https/file，AVFoundation 就会走 resourceLoader。
@@ -46,17 +51,18 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     let loaderQueue = DispatchQueue(label: "cn.mtune.nas.resource", qos: .userInitiated)
 
     private let refresh: @MainActor () async throws -> NASPlayback
-    private let session: URLSession
+    private let baseConfiguration: URLSessionConfiguration
     private let lock = NSLock()
 
     private var playback: NASPlayback
-    private var probe: Probe?
     private var invalidated = false
     private var lastErrorMessage: String?
     /// 播放诊断：AVPlayer 到底有没有发起数据请求、是否有请求仍在途。
     /// 看门狗据此区分「播放器没发请求」和「请求发出但服务端无响应」。
     private var requestStartedCount = 0
     private var inFlightCount = 0
+    /// 在途流式会话，invalidate 时统一取消。
+    private var activeSessions: [URLSession] = []
 
     init(playback: NASPlayback,
          refresh: @escaping @MainActor () async throws -> NASPlayback) {
@@ -71,18 +77,26 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 60
         configuration.timeoutIntervalForResource = 600
-        self.session = URLSession(configuration: configuration)
+        self.baseConfiguration = configuration
         super.init()
     }
 
     func invalidate() {
         lock.lock()
         invalidated = true
+        let sessions = activeSessions
+        activeSessions = []
         lock.unlock()
-        session.invalidateAndCancel()
+        sessions.forEach { $0.invalidateAndCancel() }
     }
 
-    deinit { session.invalidateAndCancel() }
+    deinit {
+        lock.lock()
+        let sessions = activeSessions
+        activeSessions = []
+        lock.unlock()
+        sessions.forEach { $0.invalidateAndCancel() }
+    }
 
     /// 播放失败时给 UI 的最后一条明确原因（不含凭据）。
     func lastError() -> String? {
@@ -120,20 +134,60 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         return true
     }
 
+    // MARK: - 流式请求桥接
+
+    /// 把 URLSessionDataDelegate 的回调桥接成 AsyncStream，供 fulfill 逐块消费。
+    private enum StreamEvent {
+        case response(URLResponse)
+        case data(Data)
+        case done(Error?)
+    }
+
+    private final class StreamBridge: NSObject, URLSessionDataDelegate {
+        let continuation: AsyncStream<StreamEvent>.Continuation
+
+        init(continuation: AsyncStream<StreamEvent>.Continuation) {
+            self.continuation = continuation
+        }
+
+        func urlSession(_ session: URLSession,
+                        dataTask: URLSessionDataTask,
+                        didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            continuation.yield(.response(response))
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            continuation.yield(.data(data))
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            continuation.yield(.done(error))
+            continuation.finish()
+        }
+    }
+
+    private func makeStreamSession() -> (URLSession, AsyncStream<StreamEvent>) {
+        var continuation: AsyncStream<StreamEvent>.Continuation!
+        let stream = AsyncStream<StreamEvent> { continuation = $0 }
+        let bridge = StreamBridge(continuation: continuation!)
+        let configuration = baseConfiguration.copy() as! URLSessionConfiguration
+        let session = URLSession(configuration: configuration, delegate: bridge, delegateQueue: nil)
+        lock.lock()
+        activeSessions.append(session)
+        lock.unlock()
+        return (session, stream)
+    }
+
+    private func retireStreamSession(_ session: URLSession) {
+        lock.lock()
+        activeSessions.removeAll { $0 === session }
+        lock.unlock()
+        session.invalidateAndCancel()
+    }
+
     // MARK: - 请求填充
-
-    private struct Probe {
-        let totalLength: Int64
-        let contentType: String
-        let rangeSupported: Bool
-    }
-
-    private struct Chunk {
-        let data: Data
-        let totalLength: Int64
-        let contentType: String
-        let rangeSupported: Bool
-    }
 
     private func fulfill(_ request: AVAssetResourceLoadingRequest) async {
         guard !request.isCancelled, !request.isFinished, !isInvalidated() else { return }
@@ -147,17 +201,7 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
             lock.unlock()
         }
         do {
-            let chunk = try await load(request)
-            guard !request.isCancelled, !request.isFinished, !isInvalidated() else { return }
-            if let info = request.contentInformationRequest {
-                info.contentType = chunk.contentType
-                info.contentLength = chunk.totalLength
-                info.isByteRangeAccessSupported = chunk.rangeSupported
-            }
-            if let dataRequest = request.dataRequest, !chunk.data.isEmpty {
-                dataRequest.respond(with: chunk.data)
-            }
-            request.finishLoading()
+            try await streamResponse(request, allowRefresh: true)
         } catch {
             guard !request.isCancelled, !request.isFinished else { return }
             let message = error.localizedDescription
@@ -166,120 +210,142 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         }
     }
 
-    private func load(_ request: AVAssetResourceLoadingRequest) async throws -> Chunk {
-        let info = try await ensureProbe()
-        guard let dataRequest = request.dataRequest else {
-            // AVFoundation 探测阶段只问 contentInformationRequest。
-            return Chunk(data: Data(), totalLength: info.totalLength,
-                         contentType: info.contentType, rangeSupported: info.rangeSupported)
-        }
-
-        let offset = max(0, dataRequest.requestedOffset)
-        let length: Int64
-        if dataRequest.requestsAllDataToEndOfResource {
-            length = max(1, info.totalLength - offset)
-        } else {
-            length = Int64(max(1, dataRequest.requestedLength))
-        }
-        let end = offset + length - 1
-
-        let (data, _, status) = try await perform(range: offset...end, allowRefresh: true)
-        if status == 200 && !info.rangeSupported {
-            // 服务端忽略 Range 回了整份文件，裁掉 requestedOffset 之前的部分再交付。
-            let start = Int(min(offset, Int64(data.count)))
-            let slice = start == 0 ? data : Data(data.dropFirst(start))
-            return Chunk(data: slice, totalLength: info.totalLength,
-                         contentType: info.contentType, rangeSupported: false)
-        }
-        return Chunk(data: data, totalLength: info.totalLength,
-                     contentType: info.contentType, rangeSupported: info.rangeSupported)
-    }
-
-    /// 首次请求带 `Range: bytes=0-0` 探测总长度 / MIME / 是否支持 Range，结果缓存。
-    private func ensureProbe() async throws -> Probe {
-        if let cached = readProbe() { return cached }
-        let pb = readPlayback()
-        let (data, http, status) = try await perform(range: 0...0, allowRefresh: true)
-        let rangeSupported = status == 206
-        var totalLength: Int64
-        if rangeSupported, let total = Self.totalLength(from: http), total > 1 {
-            totalLength = total
-        } else {
-            let expected = http?.expectedContentLength ?? -1
-            totalLength = expected > 1 ? expected : Int64(data.count)
-        }
-        if totalLength <= 1 {
-            // 少数服务端回 206 却不给 Content-Range：再发一次 HEAD 拿总长度。
-            // 否则 contentLength 会被填成 1，AVPlayer 会「播一下就结束」。
-            var head = URLRequest(url: pb.url)
-            head.httpMethod = "HEAD"
-            head.timeoutInterval = 20
-            for (field, value) in pb.headers where !Self.forbiddenHeaders.contains(field.lowercased()) {
-                head.setValue(value, forHTTPHeaderField: field)
-            }
-            if let (_, response) = try? await session.data(for: head),
-               let headHTTP = response as? HTTPURLResponse,
-               headHTTP.expectedContentLength > 1 {
-                totalLength = headHTTP.expectedContentLength
-            }
-        }
-        guard totalLength > 1 else { throw NASStreamError.invalidResponse }
-        let mime = http?.value(forHTTPHeaderField: "Content-Type")
-        let contentType = pb.contentTypeHint
-            ?? NASAudioFormat.uti(fileExtension: pb.fileExtension, mime: mime)
-        let value = Probe(totalLength: max(1, totalLength),
-                          contentType: contentType,
-                          rangeSupported: rangeSupported)
-        writeProbe(value)
-        return value
-    }
-
-    /// 执行一次带鉴权头的 Range 请求；遇到会话类错误码时重新解析地址再重试一次。
-    private func perform(range: ClosedRange<Int64>, allowRefresh: Bool) async throws -> (Data, HTTPURLResponse?, Int) {
-        let pb = readPlayback()
+    /// 会话类错误码时重登再重试一次（与 primuse renewsSession 对齐）。
+    private func streamResponse(_ request: AVAssetResourceLoadingRequest, allowRefresh: Bool) async throws {
         do {
-            return try await rawRequest(playback: pb, range: range)
+            try await streamOnce(request)
         } catch NASStreamError.server(let code) where allowRefresh && Self.renewsSession(after: code) {
             let fresh = try await refresh()
             writePlayback(fresh)
-            writeProbe(nil)
-            return try await rawRequest(playback: fresh, range: range)
+            try await streamOnce(request)
         }
     }
 
-    private func rawRequest(playback pb: NASPlayback,
-                            range: ClosedRange<Int64>) async throws -> (Data, HTTPURLResponse?, Int) {
-        var request = URLRequest(url: pb.url)
-        request.timeoutInterval = 60
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        for (field, value) in pb.headers where !Self.forbiddenHeaders.contains(field.lowercased()) {
-            request.setValue(value, forHTTPHeaderField: field)
-        }
-        request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        request.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
+    /// 打开一条流式请求，逐块 respond；响应头里的长度 / MIME / Range 支持情况
+    /// 直接回填 contentInformationRequest（不再需要独立的 0-0 探测请求）。
+    private func streamOnce(_ request: AVAssetResourceLoadingRequest) async throws {
+        let pb = readPlayback()
+        let dataRequest = request.dataRequest
+        let offset = max(0, dataRequest?.requestedOffset ?? 0)
 
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch let urlError as URLError where urlError.code != .cancelled {
-            // 连接超时 / 无法连接 / 网络中断等底层错误，转成带端口映射提示的友好文案，
-            // 让 UI 明确告诉用户「外网 5006 未映射」这类根因，而不是一句无信息量的「加载失败」。
-            throw NASStreamError.unreachable(pb.url.host ?? "unknown")
+        // Range 头：探测请求取 0-0；「剩余全部」用开区间，避免依赖本地已知总长。
+        let rangeHeader: String
+        if dataRequest == nil {
+            rangeHeader = "bytes=0-0"
+        } else if dataRequest!.requestsAllDataToEndOfResource {
+            rangeHeader = "bytes=\(offset)-"
+        } else {
+            let length = Int64(max(1, dataRequest!.requestedLength))
+            rangeHeader = "bytes=\(offset)-\(offset + length - 1)"
         }
-        let http = response as? HTTPURLResponse
-        let status = http?.statusCode ?? 200
+
+        var urlRequest = URLRequest(url: pb.url)
+        urlRequest.cachePolicy = .reloadIgnoringLocalCacheData
+        for (field, value) in pb.headers where !Self.forbiddenHeaders.contains(field.lowercased()) {
+            urlRequest.setValue(value, forHTTPHeaderField: field)
+        }
+        urlRequest.setValue(rangeHeader, forHTTPHeaderField: "Range")
+        urlRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        urlRequest.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
+
+        let (session, stream) = makeStreamSession()
+        // 无论正常结束还是抛错，都要把这条流式会话收掉。
+        defer { retireStreamSession(session) }
+        let task = session.dataTask(with: urlRequest)
+        task.resume()
+
+        var iterator = stream.makeAsyncIterator()
+        guard !request.isCancelled, !request.isFinished else { return }
+        guard let first = await iterator.next(), case .response(let rawResponse) = first,
+              let http = rawResponse as? HTTPURLResponse else {
+            throw NASStreamError.invalidResponse
+        }
+        let status = http.statusCode
         if status >= 400 { throw NASStreamError.http(status) }
-        // 二进制端点在会话失效 / 权限不足时会回 HTTP 200 + JSON（或 HTML）错误体，
-        // 直接交给 AVPlayer 只会得到一句无信息量的「加载失败」（primuse failureEnvelope）。
-        if let code = Self.failureCode(in: data, http: http, status: status) {
-            if Self.renewsSession(after: code) {
-                throw NASStreamError.server(code)
-            }
-            throw NASStreamError.serverMessage("服务端错误码 \(code)")
+        let rangeSupported = status == 206
+
+        // 总长度：206 优先取 Content-Range 尾段，否则取 Content-Length。
+        let totalLength = Self.totalLength(from: http)
+            ?? (http.expectedContentLength > 0 ? Int64(http.expectedContentLength) : nil)
+        let mime = http.value(forHTTPHeaderField: "Content-Type")
+        let contentType = pb.contentTypeHint
+            ?? NASAudioFormat.uti(fileExtension: pb.fileExtension, mime: mime)
+        if let info = request.contentInformationRequest {
+            info.contentType = contentType
+            if let totalLength { info.contentLength = max(1, totalLength) }
+            info.isByteRangeAccessSupported = rangeSupported
         }
-        return (data, http, status)
+        guard dataRequest != nil else {
+            // 探测请求（只问元数据）：拿到响应头即可收尾。
+            request.finishLoading()
+            return
+        }
+
+        // 服务端忽略 Range 回整份文件时，先丢弃 offset 之前的部分再交付。
+        var bytesToSkip: Int64 = (status == 200 && offset > 0) ? offset : 0
+        // 错误体识别缓冲：前 64 字节如果是 JSON/HTML 错误信封就不当音频交付。
+        var headBuffer = Data()
+        var headChecked = false
+        var respondedBytes: Int64 = 0
+
+        for await event in iterator {
+            if request.isCancelled || request.isFinished || isInvalidated() { return }
+            switch event {
+            case .response:
+                continue
+            case .data(var chunk):
+                if !headChecked {
+                    headBuffer.append(chunk.prefix(64))
+                    if headBuffer.count >= 64 {
+                        headChecked = true
+                        if let code = Self.failureCode(in: headBuffer, http: http, status: status) {
+                            if Self.renewsSession(after: code) {
+                                throw NASStreamError.server(code)
+                            }
+                            throw NASStreamError.serverMessage("服务端错误码 \(code)")
+                        }
+                    }
+                }
+                if bytesToSkip > 0 {
+                    if Int64(chunk.count) <= bytesToSkip {
+                        bytesToSkip -= Int64(chunk.count)
+                        continue
+                    }
+                    let cut = Int(bytesToSkip)
+                    chunk = chunk.subdata(in: cut..<chunk.count)
+                    bytesToSkip = 0
+                }
+                guard !chunk.isEmpty else { continue }
+                dataRequest!.respond(with: chunk)
+                respondedBytes += Int64(chunk.count)
+            case .done(let error):
+                if !headChecked {
+                    // 短响应（如 <64 字节的 JSON 错误信封）：在流结束前补一次识别。
+                    headChecked = true
+                    if let code = Self.failureCode(in: headBuffer, http: http, status: status) {
+                        if Self.renewsSession(after: code) {
+                            throw NASStreamError.server(code)
+                        }
+                        throw NASStreamError.serverMessage("服务端错误码 \(code)")
+                    }
+                }
+                if let error = error as? URLError, error.code != .cancelled {
+                    throw NASStreamError.unreachable(pb.url.host ?? "unknown")
+                }
+                if let error {
+                    throw error
+                }
+                if respondedBytes == 0 {
+                    throw NASStreamError.invalidResponse
+                }
+                request.finishLoading()
+                return
+            }
+        }
+        // 流在 done 前意外结束：按完成处理，避免播放器一直等待。
+        if !request.isCancelled, !request.isFinished {
+            request.finishLoading()
+        }
     }
 
     // MARK: - 状态读写
@@ -292,16 +358,6 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     private func writePlayback(_ value: NASPlayback) {
         lock.lock(); defer { lock.unlock() }
         playback = value
-    }
-
-    private func readProbe() -> Probe? {
-        lock.lock(); defer { lock.unlock() }
-        return probe
-    }
-
-    private func writeProbe(_ value: Probe?) {
-        lock.lock(); defer { lock.unlock() }
-        probe = value
     }
 
     // MARK: - 静态判定
