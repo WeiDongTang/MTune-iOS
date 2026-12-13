@@ -385,6 +385,17 @@ final class NASClient {
         try await ensureSession()
         switch item.kind {
         case .audioStation(let songID):
+            // primuse 同款「播放前先验会话」：stream URL 里带 _sid，而 DSM 的 _sid
+            // 绑定登录来源 IP —— 内网登录后切到手机流量，旧 _sid 请求 stream.cgi
+            // 会失效（150），直接交给 AVPlayer 只会表现为「点击后没反应」。
+            // 先用一次轻量 song.cgi 请求确认会话有效：失效时抛 sessionExpired，
+            // 由 NASService.playback 的 catch 清 sid 重登（新 IP 拿新 _sid）再重试。
+            let checkURL = try audioStationCGI(
+                cgi: "song.cgi", api: "SYNO.AudioStation.Song",
+                method: "list", version: 3,
+                extra: ["limit": "1", "offset": "0", "library": "all"])
+            let (checkData, _) = try await session.data(from: checkURL)
+            _ = try Self.parseEnvelope(checkData, api: "SYNO.AudioStation.Song")
             // primuse SynologyAudioStationAPI.streamCall：`music_v_` 没有独立文件，
             // `method=stream` 播不了，必须由服务端现转成 mp3。
             let isVirtualTrack = songID.hasPrefix("music_v_")
