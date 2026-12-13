@@ -9,12 +9,12 @@ enum NASBrowseMode: String, CaseIterable, Identifiable {
 }
 
 // MARK: - NAS 曲库主视图（v2.1.1 重构：常驻 Tab 页面）
-/// 布局原则：
-///   * 顶部分段控件（文件夹 / 全部歌曲）与连接状态胶囊固定在导航栏下方，
-///     下拉刷新只滚动内容列表，头部不参与滚动；
-///   * 连接状态收为一行紧凑胶囊，点击弹出「连接详情」（通道 + 完整诊断），
-///     不再常驻列表顶部占位；
-///   * 列表只放内容（文件夹或曲目），观感与操作路径都更短。
+/// 布局原则（v2.1.1 build 9 重排）：
+///   * 搜索框、连接状态、分段控件全部放进**同一个滚动内容区**，随列表一起滚动，
+///     下拉刷新时整体联动，消除此前「搜索框跟随导航栏收缩、下面却固定」的割裂；
+///   * 不再使用系统的 .searchable（其下拉时跟随导航栏收缩，与 safeAreaInset
+///     固定头部的行为不一致），改为自定义搜索栏作为列表首元素；
+///   * 连接状态收为一行紧凑胶囊，点击弹出「连接详情」。
 struct NASView: View {
     @EnvironmentObject private var player: PlayerManager
     @StateObject private var nas = NASService.shared
@@ -28,13 +28,16 @@ struct NASView: View {
     @State private var visibleCount = 80
     private let pageSize = 100
 
+    private var query: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var filtered: [NASItem] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return nas.items }
+        guard !query.isEmpty else { return nas.items }
         return nas.items.filter {
-            $0.title.localizedCaseInsensitiveContains(q) ||
-            $0.artist.localizedCaseInsensitiveContains(q) ||
-            $0.album.localizedCaseInsensitiveContains(q)
+            $0.title.localizedCaseInsensitiveContains(query) ||
+            $0.artist.localizedCaseInsensitiveContains(query) ||
+            $0.album.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -53,9 +56,6 @@ struct NASView: View {
             }
             .navigationTitle("NAS 曲库")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "搜索曲库")
-            // 固定头部：分段控件 + 连接状态胶囊，不随内容滚动。
-            .safeAreaInset(edge: .top, spacing: 0) { headerControls }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 14) {
@@ -85,7 +85,6 @@ struct NASView: View {
                     waited += 1
                 }
                 // v3.3.8：通道探测与整库扫描解耦，无条件执行（幂等 + 连接指纹去重）。
-                // 缓存命中时也能立刻给出真实通道，不再需要手动点顶部刷新图标。
                 await nas.probeChannelIfNeeded()
                 if nas.connection.isValid && nas.items.isEmpty {
                     await nas.connect()
@@ -95,71 +94,90 @@ struct NASView: View {
         }
     }
 
-    // MARK: - 固定头部（分段控件 + 连接状态胶囊）
-
-    @ViewBuilder
-    private var headerControls: some View {
-        VStack(spacing: 0) {
-            Picker("浏览方式", selection: $browseMode) {
-                ForEach(NASBrowseMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-
-            if nas.connection.isValid {
-                Button {
-                    showDiagnostics = true
-                } label: {
-                    NASStatusPill(nas: nas)
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-            }
-        }
-        .background(.bar)
-    }
-
-    // MARK: - 主内容（分段）
+    // MARK: - 主内容（自定义搜索栏 + 分段 + 列表，统一滚动）
 
     private var mainContent: some View {
-        Group {
-            // 搜索时两个模式都平铺结果，避免在文件夹树里找不到匹配项。
-            if browseMode == .folders && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                NASFolderPage(items: nas.items, path: NASFolderBrowser(items: nas.items).root)
-            } else {
-                allSongsList
-            }
-        }
-    }
-
-    private var allSongsList: some View {
         List {
+            // 自定义搜索栏：作为列表首元素，随内容一起滚动，下拉刷新时整体联动。
             Section {
-                ForEach(visibleSongs) { item in
-                    NASRow(item: item) { play(item, in: filtered) }
-                }
-                if filtered.count > visibleCount {
-                    Button {
-                        visibleCount += pageSize
-                    } label: {
-                        HStack {
-                            Spacer(minLength: 0)
-                            Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
-                                .font(.subheadline)
-                            Spacer(minLength: 0)
-                        }
+                NASSearchBar(text: $searchText)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+
+            // 浏览方式分段控件。
+            Section {
+                Picker("浏览方式", selection: $browseMode) {
+                    ForEach(NASBrowseMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
                     }
                 }
-            } header: {
-                Text("共 \(filtered.count) 首")
+                .pickerStyle(.segmented)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+
+            // 连接状态胶囊。
+            if nas.connection.isValid {
+                Section {
+                    Button {
+                        showDiagnostics = true
+                    } label: {
+                        NASStatusPill(nas: nas)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+
+            // 内容：搜索时平铺结果，否则按浏览方式分文件夹 / 全部歌曲。
+            if browseMode == .folders && query.isEmpty {
+                folderContent
+            } else {
+                songsContent
             }
         }
         .listStyle(.insetGrouped)
         .refreshable { await nas.refresh() }
+    }
+
+    @ViewBuilder
+    private var folderContent: some View {
+        let browser = NASFolderBrowser(items: nas.items)
+        Section {
+            ForEach(browser.entries(at: browser.root)) { entry in
+                NASFolderEntryRow(entry: entry, items: nas.items, path: browser.root) { item, context in
+                    let songs = context.map { $0.asSong() }
+                    guard let idx = context.firstIndex(of: item) else { return }
+                    player.play(songs: songs, startAt: idx)
+                }
+            }
+        } header: {
+            Text(browser.root == "/" ? "共 \(nas.items.count) 首" : "\(nas.items.count) 首")
+        }
+    }
+
+    private var songsContent: some View {
+        Section {
+            ForEach(visibleSongs) { item in
+                NASRow(item: item) { play(item, in: filtered) }
+            }
+            if filtered.count > visibleCount {
+                Button {
+                    visibleCount += pageSize
+                } label: {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
+                            .font(.subheadline)
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        } header: {
+            Text("共 \(filtered.count) 首")
+        }
     }
 
     // MARK: - 子视图
@@ -260,6 +278,38 @@ struct NASView: View {
         let songs = context.map { $0.asSong() }
         guard let idx = context.firstIndex(of: item) else { return }
         player.play(songs: songs, startAt: idx)
+    }
+}
+
+// MARK: - 自定义搜索栏（随列表一起滚动，替代系统 .searchable）
+private struct NASSearchBar: View {
+    @Binding var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("搜索曲库", text: $text)
+                .focused($focused)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
     }
 }
 
