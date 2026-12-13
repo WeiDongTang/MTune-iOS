@@ -94,90 +94,105 @@ struct NASView: View {
         }
     }
 
-    // MARK: - 主内容（自定义搜索栏 + 分段 + 列表，统一滚动）
+    // MARK: - 主内容（v2.1.1 build 10 整体重排）
+    /// 顶部控制区（搜索 + 分段 + 状态）收为一个紧凑整体，内容区为扁平列表；
+    /// 不再用 List Section 分组——此前每个控件各占一个 insetGrouped Section，
+    /// 段间卡片间距把顶部撑到半屏，是「间隔太大、看起来没变」的直接原因。
 
     private var mainContent: some View {
-        List {
-            // 自定义搜索栏：作为列表首元素，随内容一起滚动，下拉刷新时整体联动。
-            Section {
-                NASSearchBar(text: $searchText)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-            }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                controlHeader
 
-            // 浏览方式分段控件。
-            Section {
-                Picker("浏览方式", selection: $browseMode) {
-                    ForEach(NASBrowseMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
+                if browseMode == .folders && query.isEmpty {
+                    folderContent
+                } else {
+                    songsContent
                 }
-                .pickerStyle(.segmented)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-
-            // 连接状态胶囊。
-            if nas.connection.isValid {
-                Section {
-                    Button {
-                        showDiagnostics = true
-                    } label: {
-                        NASStatusPill(nas: nas)
-                    }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                }
-            }
-
-            // 内容：搜索时平铺结果，否则按浏览方式分文件夹 / 全部歌曲。
-            if browseMode == .folders && query.isEmpty {
-                folderContent
-            } else {
-                songsContent
             }
         }
-        .listStyle(.insetGrouped)
         .refreshable { await nas.refresh() }
+    }
+
+    /// 紧凑控制头：搜索框、分段、状态胶囊垂直间距仅 10pt。
+    private var controlHeader: some View {
+        VStack(spacing: 10) {
+            NASSearchBar(text: $searchText)
+
+            Picker("浏览方式", selection: $browseMode) {
+                ForEach(NASBrowseMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if nas.connection.isValid {
+                Button {
+                    showDiagnostics = true
+                } label: {
+                    NASStatusPill(nas: nas)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder
     private var folderContent: some View {
         let browser = NASFolderBrowser(items: nas.items)
-        Section {
+        LazyVStack(spacing: 0) {
+            countHeader("共 \(nas.items.count) 首")
+
             ForEach(browser.entries(at: browser.root)) { entry in
                 NASFolderEntryRow(entry: entry, items: nas.items, path: browser.root) { item, context in
                     let songs = context.map { $0.asSong() }
                     guard let idx = context.firstIndex(of: item) else { return }
                     player.play(songs: songs, startAt: idx)
                 }
+                .padding(.horizontal, 8)
+                Divider()
+                    .padding(.leading, 72)
             }
-        } header: {
-            Text(browser.root == "/" ? "共 \(nas.items.count) 首" : "\(nas.items.count) 首")
         }
     }
 
     private var songsContent: some View {
-        Section {
+        LazyVStack(spacing: 0) {
+            countHeader("共 \(filtered.count) 首")
+
             ForEach(visibleSongs) { item in
                 NASRow(item: item) { play(item, in: filtered) }
+                    .padding(.horizontal, 8)
+                Divider()
+                    .padding(.leading, 70)
             }
+
             if filtered.count > visibleCount {
                 Button {
                     visibleCount += pageSize
                 } label: {
-                    HStack {
-                        Spacer(minLength: 0)
-                        Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
-                            .font(.subheadline)
-                        Spacer(minLength: 0)
-                    }
+                    Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
                 }
+                .foregroundStyle(Color.beansAmber)
             }
-        } header: {
-            Text("共 \(filtered.count) 首")
         }
+    }
+
+    private func countHeader(_ text: String) -> some View {
+        HStack {
+            Text(text)
+            Spacer()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 6)
     }
 
     // MARK: - 子视图
@@ -308,8 +323,7 @@ private struct NASSearchBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+        .padding(.vertical, 2)
     }
 }
 
