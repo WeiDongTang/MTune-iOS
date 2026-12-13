@@ -60,6 +60,15 @@ struct NASView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 14) {
                         Button {
+                            let songs = nas.items.map { $0.asSong() }
+                            guard !songs.isEmpty else { return }
+                            player.play(songs: songs, startAt: 0)
+                        } label: {
+                            Image(systemName: "play.circle")
+                        }
+                        .disabled(nas.items.isEmpty)
+                        .accessibilityLabel("播放全部")
+                        Button {
                             Task { await nas.refresh() }
                         } label: {
                             if nas.isLoading { ProgressView() }
@@ -94,14 +103,14 @@ struct NASView: View {
         }
     }
 
-    // MARK: - 主内容（v2.1.1 build 10 整体重排）
-    /// 顶部控制区（搜索 + 分段 + 状态）收为一个紧凑整体，内容区为扁平列表；
-    /// 不再用 List Section 分组——此前每个控件各占一个 insetGrouped Section，
-    /// 段间卡片间距把顶部撑到半屏，是「间隔太大、看起来没变」的直接原因。
+    // MARK: - 主内容（v2.1.1 build 11 整体重排）
+    /// 顶部控制区（搜索 + 分段 + 状态）收为一个紧凑整体；
+    /// 内容区套与子文件夹页（NASFolderPage）一致的 insetGrouped 卡片样式，
+    /// 根页面与点进文件夹后的页面视觉统一。
 
     private var mainContent: some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
+            LazyVStack(spacing: 12) {
                 controlHeader
 
                 if browseMode == .folders && query.isEmpty {
@@ -137,49 +146,58 @@ struct NASView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+    }
+
+    /// 与子文件夹页一致的分组卡片容器（insetGrouped 风格）。
+    @ViewBuilder
+    private func groupedCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 16)
     }
 
     @ViewBuilder
     private var folderContent: some View {
         let browser = NASFolderBrowser(items: nas.items)
-        LazyVStack(spacing: 0) {
+        let entries = browser.entries(at: browser.root)
+        VStack(spacing: 6) {
             countHeader("共 \(nas.items.count) 首")
-
-            ForEach(browser.entries(at: browser.root)) { entry in
-                NASFolderEntryRow(entry: entry, items: nas.items, path: browser.root) { item, context in
-                    let songs = context.map { $0.asSong() }
-                    guard let idx = context.firstIndex(of: item) else { return }
-                    player.play(songs: songs, startAt: idx)
+            groupedCard {
+                ForEach(entries) { entry in
+                    NASFolderEntryRow(entry: entry, items: nas.items, path: browser.root) { item, context in
+                        let songs = context.map { $0.asSong() }
+                        guard let idx = context.firstIndex(of: item) else { return }
+                        player.play(songs: songs, startAt: idx)
+                    }
+                    Divider()
+                        .padding(.leading, 72)
                 }
-                .padding(.horizontal, 8)
-                Divider()
-                    .padding(.leading, 72)
             }
         }
     }
 
     private var songsContent: some View {
-        LazyVStack(spacing: 0) {
+        VStack(spacing: 6) {
             countHeader("共 \(filtered.count) 首")
-
-            ForEach(visibleSongs) { item in
-                NASRow(item: item) { play(item, in: filtered) }
-                    .padding(.horizontal, 8)
-                Divider()
-                    .padding(.leading, 70)
-            }
-
-            if filtered.count > visibleCount {
-                Button {
-                    visibleCount += pageSize
-                } label: {
-                    Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
+            groupedCard {
+                ForEach(visibleSongs) { item in
+                    NASRow(item: item) { play(item, in: filtered) }
+                    Divider()
+                        .padding(.leading, 70)
                 }
-                .foregroundStyle(Color.beansAmber)
+
+                if filtered.count > visibleCount {
+                    Button {
+                        visibleCount += pageSize
+                    } label: {
+                        Text("加载更多（还有 \(filtered.count - visibleCount) 首）")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                    }
+                    .foregroundStyle(Color.beansAmber)
+                }
             }
         }
     }
@@ -192,7 +210,6 @@ struct NASView: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 20)
-        .padding(.vertical, 6)
     }
 
     // MARK: - 子视图
@@ -479,8 +496,12 @@ private enum NASArtworkCache {
         guard let request = await NASService.shared.coverRequest(for: item) else { return nil }
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              let image = UIImage(data: data) else { return nil }
+              (200...299).contains(http.statusCode) else { return nil }
+        // JPEG/PNG 解码是 CPU 密集操作，滚列表时逐张在主线程解码会掉帧，
+        // 这里移到后台线程解码后再进缓存。
+        guard let image = await Task.detached(priority: .userInitiated) {
+            UIImage(data: data)
+        }.value else { return nil }
         images.setObject(image, forKey: key)
         return image
     }
