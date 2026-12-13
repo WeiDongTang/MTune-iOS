@@ -242,7 +242,7 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
-        } catch let urlError as URLError where !urlError.isCancelled {
+        } catch let urlError as URLError where urlError.code != .cancelled {
             // 连接超时 / 无法连接 / 网络中断等底层错误，转成带端口映射提示的友好文案，
             // 让 UI 明确告诉用户「外网 5006 未映射」这类根因，而不是一句无信息量的「加载失败」。
             throw NASStreamError.unreachable(pb.url.host ?? "unknown")
