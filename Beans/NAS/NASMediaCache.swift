@@ -63,7 +63,10 @@ final class NASMediaCache {
     // MARK: - 存储
 
     private let rootURL: URL
-    private let ioQueue = DispatchQueue(label: "cn.mtune.cache.io", qos: .utility)
+    // 缓存写入队列：用 userInitiated 而非 utility，避免大量异步写任务在低优先级
+    // 队列上积压，引发 QoS 优先级反转——高优先级的资源加载队列（loaderQueue）在
+    // 消费 AsyncStream 时被低优先级写盘任务拖慢，导致播放数据交付不足、一直转圈。
+    private let ioQueue = DispatchQueue(label: "cn.mtune.cache.io", qos: .userInitiated)
     private let lock = NSLock()
     /// 在途写入登记：同一缓存 key 同时只允许一个写入器，
     /// 避免 AVPlayer 并发请求（探测 + 数据 / 重试）时两个 writer 互删文件。
@@ -385,6 +388,15 @@ final class CacheWriter {
     private var finished = false
     private let stateLock = NSLock()
 
+    /// 待写盘的内存缓冲：播放数据先攒在这里，攒够阈值才批量落盘一次。
+    /// 避免每个 chunk 都往 ioQueue 塞一个异步写任务——一首歌几千上万块，
+    /// 每次都 async 会（1）产生海量队列任务、（2）触发频繁小块磁盘 I/O，
+    /// 两者都会拖慢资源加载队列对 AsyncStream 的消费，表现为播放一直转圈。
+    /// 批量落盘把写盘次数从「每块一次」降到「每 ~1MB 一次」，彻底与播放解耦。
+    private var pendingBuffer = Data()
+    /// 攒够 1MB 就落盘一次；数据块本身可能远大于此（整段直链），一次性写掉。
+    private static let flushThreshold = 1 * 1024 * 1024
+
     init?(fileURL: URL, doneURL: URL, ioQueue: DispatchQueue) {
         self.fileURL = fileURL
         self.doneURL = doneURL
@@ -401,11 +413,28 @@ final class CacheWriter {
     }
 
     func write(_ data: Data) {
-        // 统一通过 self 访问 handle，且与 finish 同在共享 ioQueue 上串行执行，
-        // 保证「所有 write → flush → close」顺序天然成立，不会在已关闭句柄上写。
+        // 先攒进内存缓冲（O(1)，无 I/O、无队列提交），攒够阈值才批量落盘一次。
+        stateLock.lock()
+        pendingBuffer.append(data)
+        let shouldFlush = pendingBuffer.count >= Self.flushThreshold
+        stateLock.unlock()
+        if shouldFlush {
+            flushPending()
+        }
+    }
+
+    /// 把内存缓冲整块写盘（在 ioQueue 上串行执行，与 finish 顺序天然成立）。
+    /// 采用「先拿走缓冲、再写盘」的方式：拿走后新的 write 可继续攒下一批，
+    /// 不会因写盘期间持锁而阻塞播放线程的数据交付。
+    private func flushPending() {
+        stateLock.lock()
+        let chunk = pendingBuffer
+        pendingBuffer = Data()
+        stateLock.unlock()
+        guard !chunk.isEmpty else { return }
         ioQueue.async { [self] in
             guard handle != nil else { return }
-            handle?.write(data)
+            handle?.write(chunk)
         }
     }
 
@@ -434,6 +463,15 @@ final class CacheWriter {
         // 却仍写下 .done —— 制造「不完整的完整缓存」，第二次播放命中即读坏数据
         // 从而无法播放。强持有保证 flush + close 一定先于写 .done 完成。
         ioQueue.async { [self, fileURL, doneURL, ioQueue] in
+            // 关句柄前先把内存里最后残留的缓冲（不足阈值未触发落盘的部分）写盘，
+            // 保证字节完整，不会丢尾巴。
+            stateLock.lock()
+            let tail = pendingBuffer
+            pendingBuffer = Data()
+            stateLock.unlock()
+            if !tail.isEmpty, handle != nil {
+                handle?.write(tail)
+            }
             handle?.synchronizeFile()
             try? handle?.close()
             handle = nil
