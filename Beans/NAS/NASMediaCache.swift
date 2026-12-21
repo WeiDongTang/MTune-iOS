@@ -65,6 +65,9 @@ final class NASMediaCache {
     private let rootURL: URL
     private let ioQueue = DispatchQueue(label: "cn.mtune.cache.io", qos: .utility)
     private let lock = NSLock()
+    /// 在途写入登记：同一缓存 key 同时只允许一个写入器，
+    /// 避免 AVPlayer 并发请求（探测 + 数据 / 重试）时两个 writer 互删文件。
+    private var activeWriterKeys: Set<String> = []
 
     /// 完整文件用同扩展名落盘；另写一个 `.done` 空标记文件表示「完整」，
     /// 避免把半截（播放中断）文件误判为有效缓存。
@@ -137,8 +140,16 @@ final class NASMediaCache {
     // MARK: - 边下边写
 
     /// 打开一个缓存写入器。写入完成后调用 markComplete()；失败/取消时调用 discard()。
+    /// 同一 key 已有写入器在途时返回 nil（播放请求不互相干扰，直接放弃本次缓存）。
     func writer(domain: Domain, key: String, ext: String) -> CacheWriter? {
         guard isEnabled(domain) else { return nil }
+        lock.lock()
+        if activeWriterKeys.contains(key) {
+            lock.unlock()
+            return nil
+        }
+        activeWriterKeys.insert(key)
+        lock.unlock()
         let file = fileURL(domain: domain, key: key, ext: ext)
         let dir = file.deletingLastPathComponent()
         do {
@@ -146,8 +157,23 @@ final class NASMediaCache {
             // 覆盖旧半截文件。
             try? FileManager.default.removeItem(at: file)
             try? FileManager.default.removeItem(at: doneURL(for: file))
-            return CacheWriter(fileURL: file, doneURL: doneURL(for: file), ioQueue: ioQueue)
+            guard let writer = CacheWriter(fileURL: file, doneURL: doneURL(for: file), ioQueue: ioQueue) else {
+                lock.lock()
+                activeWriterKeys.remove(key)
+                lock.unlock()
+                return nil
+            }
+            writer.onFinish = { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.activeWriterKeys.remove(key)
+                self.lock.unlock()
+            }
+            return writer
         } catch {
+            lock.lock()
+            activeWriterKeys.remove(key)
+            lock.unlock()
             return nil
         }
     }
@@ -157,6 +183,92 @@ final class NASMediaCache {
         ioQueue.async {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
         }
+    }
+
+    // MARK: - 缓存索引（供列表管理页：查看 / 单独删除 / 点击播放）
+
+    /// 一条缓存记录。identifier 是曲目的稳定键（NASItem.key / Song.identityKey），
+    /// 播放时用它重建 Song（localFileURL = 缓存文件）走离线播放链路。
+    struct CacheEntry: Codable, Identifiable {
+        let identifier: String
+        let domain: String
+        let title: String
+        let artist: String
+        let album: String
+        let duration: TimeInterval
+        let sourceRaw: String
+        let fee: Int
+        let ext: String
+        var sizeBytes: Int64
+        var addedAt: Date
+        var id: String { domain + ":" + identifier }
+    }
+
+    private func indexURL(for domain: Domain) -> URL {
+        rootURL.appendingPathComponent(domain.rawValue, isDirectory: true)
+            .appendingPathComponent("index.json")
+    }
+
+    private func loadIndex(for domain: Domain) -> [CacheEntry] {
+        guard let data = try? Data(contentsOf: indexURL(for: domain)),
+              let entries = try? JSONDecoder().decode([CacheEntry].self, from: data) else { return [] }
+        return entries
+    }
+
+    private func saveIndex(_ entries: [CacheEntry], for domain: Domain) {
+        let dir = indexURL(for: domain).deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(entries) {
+            try? data.write(to: indexURL(for: domain), options: .atomic)
+        }
+    }
+
+    /// 写入完成时登记元信息（由两个 loader 在 markComplete 后调用）。
+    func recordEntry(identifier: String, domain: Domain, title: String, artist: String,
+                     album: String, duration: TimeInterval, sourceRaw: String, fee: Int, ext: String) {
+        let file = fileURL(domain: domain, key: cacheKey(identifier), ext: ext)
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        ioQueue.async {
+            var entries = self.loadIndex(for: domain)
+            entries.removeAll { $0.identifier == identifier }
+            entries.append(CacheEntry(identifier: identifier, domain: domain.rawValue,
+                                      title: title, artist: artist, album: album,
+                                      duration: duration, sourceRaw: sourceRaw, fee: fee,
+                                      ext: ext, sizeBytes: size, addedAt: Date()))
+            self.saveIndex(entries, for: domain)
+        }
+    }
+
+    /// 读取某个域的缓存列表（只返回文件仍在的记录）。
+    func entries(for domain: Domain) -> [CacheEntry] {
+        let fm = FileManager.default
+        return loadIndex(for: domain).filter { entry in
+            let file = fileURL(domain: domain, key: cacheKey(entry.identifier), ext: entry.ext)
+            return fm.fileExists(atPath: file.path)
+        }
+    }
+
+    /// 删除单条缓存（文件 + 完整标记 + 索引）。
+    func removeEntry(_ entry: CacheEntry) {
+        guard let domain = Domain(rawValue: entry.domain) else { return }
+        let file = fileURL(domain: domain, key: cacheKey(entry.identifier), ext: entry.ext)
+        ioQueue.async {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: self.doneURL(for: file))
+            var entries = self.loadIndex(for: domain)
+            entries.removeAll { $0.identifier == entry.identifier }
+            self.saveIndex(entries, for: domain)
+        }
+    }
+
+    /// 由稳定键生成正数 Song.id（跨启动一致，与 NASItem.stableSongID 同思路）。
+    static func stableSongID(from identifier: String) -> Int {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in identifier.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1_099_511_628_211
+        }
+        return Int((hash & 0x3FFF_FFFF_FFFF_FFFF) | (1 << 61))
     }
 
     // MARK: - 统计与清理
@@ -248,11 +360,19 @@ final class NASMediaCache {
 // MARK: - 缓存写入器
 
 /// 边下边写：把从源拉到的字节流 append 到缓存文件，完成后标记「完整」。
+/// 所有文件操作都排在共享 ioQueue 上串行执行（write → close → markComplete/discard
+/// 顺序天然成立）；close 不用 sync，避免阻塞资源加载队列导致播放卡死。
 final class CacheWriter {
     private let fileURL: URL
     private let doneURL: URL
     private let ioQueue: DispatchQueue
-    private let handle: FileHandle?
+    /// 持有 handle 直到 close 块在 ioQueue 上执行完毕，防止提前释放。
+    private var handle: FileHandle?
+    /// 结束回调（markComplete / discard 之后触发一次），用于释放写入登记。
+    var onFinish: (() -> Void)?
+
+    private var finished = false
+    private let stateLock = NSLock()
 
     init?(fileURL: URL, doneURL: URL, ioQueue: DispatchQueue) {
         self.fileURL = fileURL
@@ -263,33 +383,41 @@ final class CacheWriter {
     }
 
     func write(_ data: Data) {
-        guard let handle else { return }
-        ioQueue.async {
-            handle.write(data)
+        ioQueue.async { [handle] in
+            handle?.write(data)
         }
     }
 
-    /// 完成：写标记文件表示「完整」。
+    /// 完成：落盘 + 关句柄 + 写「完整」标记，最后触发 onFinish。
     func markComplete() {
-        ioQueue.async { [doneURL] in
-            FileManager.default.createFile(atPath: doneURL.path, contents: nil)
-        }
+        finish(keepFile: true)
     }
 
     /// 失败/取消：删掉半截文件，不留脏缓存。
     func discard() {
-        ioQueue.async { [fileURL, doneURL] in
-            try? FileManager.default.removeItem(at: fileURL)
-            try? FileManager.default.removeItem(at: doneURL)
-        }
+        finish(keepFile: false)
     }
 
-    /// 关闭文件句柄（markComplete/discard 前调用，确保落盘）。
-    /// 用 ioQueue.sync 保证排在所有异步 write 之后，避免提前关句柄丢数据。
-    func close() {
-        ioQueue.sync {
-            handle?.synchronizeFile()
-            try? handle?.close()
+    private func finish(keepFile: Bool) {
+        stateLock.lock()
+        if finished {
+            stateLock.unlock()
+            return
+        }
+        finished = true
+        stateLock.unlock()
+        ioQueue.async { [fileURL, doneURL, ioQueue, weak self] in
+            self?.handle?.synchronizeFile()
+            try? self?.handle?.close()
+            self?.handle = nil
+            if keepFile {
+                FileManager.default.createFile(atPath: doneURL.path, contents: nil)
+            } else {
+                try? FileManager.default.removeItem(at: fileURL)
+                try? FileManager.default.removeItem(at: doneURL)
+            }
+            self?.onFinish?()
+            _ = ioQueue // 保留引用语义
         }
     }
 }

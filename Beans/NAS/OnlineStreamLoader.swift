@@ -22,6 +22,12 @@ final class OnlineStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     private let headers: [String: String]
     private let cacheIdentifier: String
     private let cacheExtension: String
+    private let cacheTitle: String
+    private let cacheArtist: String
+    private let cacheAlbum: String
+    private let cacheDuration: TimeInterval
+    private let cacheSourceRaw: String
+    private let cacheFee: Int
     private let lock = NSLock()
 
     private var invalidated = false
@@ -31,13 +37,25 @@ final class OnlineStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     init(sourceURL: URL,
          headers: [String: String],
          cacheIdentifier: String,
-         cacheExtension: String) {
+         cacheExtension: String,
+         cacheTitle: String = "",
+         cacheArtist: String = "",
+         cacheAlbum: String = "",
+         cacheDuration: TimeInterval = 0,
+         cacheSourceRaw: String = "netease",
+         cacheFee: Int = 0) {
         let id = UUID().uuidString
         self.proxyURL = URL(string: "\(Self.scheme)://stream/\(id)")!
         self.sourceURL = sourceURL
         self.headers = headers
         self.cacheIdentifier = cacheIdentifier
         self.cacheExtension = cacheExtension
+        self.cacheTitle = cacheTitle
+        self.cacheArtist = cacheArtist
+        self.cacheAlbum = cacheAlbum
+        self.cacheDuration = cacheDuration
+        self.cacheSourceRaw = cacheSourceRaw
+        self.cacheFee = cacheFee
         super.init()
     }
 
@@ -189,8 +207,8 @@ final class OnlineStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         urlRequest.setValue(rangeHeader, forHTTPHeaderField: "Range")
         urlRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
-        // 边下边写（仅从头开始的完整流）。
-        let shouldCache = offset == 0
+        // 边下边写（仅真实数据请求且从头开始；探测请求不落盘）。
+        let shouldCache = dataRequest != nil && offset == 0
         let writer = shouldCache
             ? NASMediaCache.shared.writer(
                 domain: .online,
@@ -282,19 +300,27 @@ final class OnlineStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                     writer?.discard()
                     throw NASStreamError.invalidResponse
                 }
-                writer?.close()
-                writer?.markComplete()
+                recordCacheEntry()
                 NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
                 request.finishLoading()
                 return
             }
         }
-        writer?.close()
-        writer?.markComplete()
+        recordCacheEntry()
         NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
         if !request.isCancelled, !request.isFinished {
             request.finishLoading()
         }
+    }
+
+    private func recordCacheEntry() {
+        NASMediaCache.shared.recordEntry(
+            identifier: cacheIdentifier, domain: .online,
+            title: cacheTitle.isEmpty ? "未命名" : cacheTitle,
+            artist: cacheArtist, album: cacheAlbum,
+            duration: cacheDuration,
+            sourceRaw: cacheSourceRaw, fee: cacheFee,
+            ext: cacheExtension)
     }
 
     private func serveCachedFile(_ fileURL: URL, request: AVAssetResourceLoadingRequest, offset: Int64) async throws {

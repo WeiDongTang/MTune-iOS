@@ -57,6 +57,11 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     private let cacheIdentifier: String?
     /// 缓存文件扩展名（用于落盘与命中判定）。
     private let cacheExtension: String
+    /// 缓存索引元信息（写入完成后登记到 index.json，供缓存列表页展示/播放）。
+    private let cacheTitle: String
+    private let cacheArtist: String
+    private let cacheAlbum: String
+    private let cacheDuration: TimeInterval
 
     private var playback: NASPlayback
     private var invalidated = false
@@ -72,13 +77,21 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     init(playback: NASPlayback,
          refresh: @escaping @MainActor () async throws -> NASPlayback,
          cacheIdentifier: String? = nil,
-         cacheExtension: String = "mp3") {
+         cacheExtension: String = "mp3",
+         cacheTitle: String = "",
+         cacheArtist: String = "",
+         cacheAlbum: String = "",
+         cacheDuration: TimeInterval = 0) {
         let id = UUID().uuidString
         self.proxyURL = URL(string: "\(Self.scheme)://stream/\(id)")!
         self.playback = playback
         self.refresh = refresh
         self.cacheIdentifier = cacheIdentifier
         self.cacheExtension = cacheExtension
+        self.cacheTitle = cacheTitle
+        self.cacheArtist = cacheArtist
+        self.cacheAlbum = cacheAlbum
+        self.cacheDuration = cacheDuration
         let configuration = URLSessionConfiguration.ephemeral
         // primuse：只靠 URL 里的 _sid / query 认证，不让 Cookie 存储插手。
         configuration.httpCookieStorage = nil
@@ -285,8 +298,9 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         urlRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         urlRequest.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
 
-        // 边下边写缓存（仅缓存「从头开始的完整流」，seek 中段请求不重复缓存）。
-        let shouldCache = cacheIdentifier != nil && offset == 0
+        // 边下边写缓存：仅「真实数据请求」且从头开始时（探测请求 dataRequest==nil
+        // 不落盘，否则探测 writer 会删掉并发数据请求正在写的文件）。
+        let shouldCache = cacheIdentifier != nil && dataRequest != nil && offset == 0
         let writer = shouldCache
             ? NASMediaCache.shared.writer(
                 domain: .nas,
@@ -412,20 +426,30 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                     throw NASStreamError.invalidResponse
                 }
                 // 完整落盘：标记完成并触发上限淘汰。
-                writer?.close()
-                writer?.markComplete()
+                recordCacheEntry()
                 NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
                 request.finishLoading()
                 return
             }
         }
         // 流在 done 前意外结束：按完成处理，避免播放器一直等待。
-        writer?.close()
-        writer?.markComplete()
+        recordCacheEntry()
         NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
         if !request.isCancelled, !request.isFinished {
             request.finishLoading()
         }
+    }
+
+    /// 缓存写满后登记索引元信息（供缓存列表页查看 / 播放 / 单独删除）。
+    private func recordCacheEntry() {
+        guard let identifier = cacheIdentifier else { return }
+        NASMediaCache.shared.recordEntry(
+            identifier: identifier, domain: .nas,
+            title: cacheTitle.isEmpty ? "未命名" : cacheTitle,
+            artist: cacheArtist, album: cacheAlbum,
+            duration: cacheDuration,
+            sourceRaw: "netease", fee: 0,
+            ext: cacheExtension)
     }
 
     /// 从本地缓存文件流式交付（命中缓存时使用），支持 Range。

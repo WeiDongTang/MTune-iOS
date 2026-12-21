@@ -1044,7 +1044,11 @@ final class PlayerManager: NSObject, ObservableObject {
                 playback: playback,
                 refresh: refresh,
                 cacheIdentifier: item.key,
-                cacheExtension: item.container?.lowercased() ?? "mp3"
+                cacheExtension: item.container?.lowercased() ?? "mp3",
+                cacheTitle: item.title,
+                cacheArtist: item.artist,
+                cacheAlbum: item.album,
+                cacheDuration: item.duration
             )
             await MainActor.run {
                 guard generation == self.loadGeneration else {
@@ -2216,7 +2220,13 @@ final class PlayerManager: NSObject, ObservableObject {
             sourceURL: url,
             headers: headers,
             cacheIdentifier: song.identityKey,
-            cacheExtension: ext
+            cacheExtension: ext,
+            cacheTitle: song.name,
+            cacheArtist: song.artists,
+            cacheAlbum: song.album,
+            cacheDuration: song.duration,
+            cacheSourceRaw: song.source.rawValue,
+            cacheFee: song.fee
         )
         onlineStreamLoader?.invalidate()
         onlineStreamLoader = loader

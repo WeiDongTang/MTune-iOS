@@ -385,7 +385,9 @@ private struct NASFolderEntryRow: View {
             .foregroundStyle(.primary)
         case .song(let item):
             NASRow(item: item) {
-                onPlay(item, NASFolderBrowser(items: items).songs(in: path))
+                // 队列上下文 = 当前目录的歌曲（不含子目录）。
+                // 此前用递归 songs(in:)，在根页面点歌会把整库塞进队列，不合理。
+                onPlay(item, NASFolderBrowser(items: items).songs(in: path, recursive: false))
             }
         }
     }

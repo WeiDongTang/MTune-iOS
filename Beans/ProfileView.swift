@@ -1656,6 +1656,7 @@ struct SettingsView: View {
     @State private var cacheExpanded = false
     @State private var cacheUsageText = ""
     @State private var clearingMediaCache = false
+    @State private var showCacheList = false
     @State private var showAccountHub = false
     @State private var showFeedback = false
     @State private var checkingUpdate = false
@@ -4080,10 +4081,12 @@ struct SettingsView: View {
                         Toggle("缓存 NAS 歌曲", isOn: $nasCacheEnabled)
                             .tint(Color.beansAmber)
                             .font(BeansFont.appFont(13))
+                            .padding(.vertical, 8)
                         Divider().opacity(0.35)
                         Toggle("缓存在线歌曲", isOn: $onlineCacheEnabled)
                             .tint(Color.beansAmber)
                             .font(BeansFont.appFont(13))
+                            .padding(.vertical, 8)
                     }
                     .padding(14)
                     .background {
@@ -4161,6 +4164,27 @@ struct SettingsView: View {
                         }
                         .buttonStyle(GlassPressButtonStyle(scale: 0.95))
                         .disabled(clearingMediaCache)
+
+                        // 缓存列表：查看已缓存歌曲，左滑删除、点击播放。
+                        Button {
+                            showCacheList = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "list.bullet.rectangle")
+                                Text("查看缓存列表")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Color.beansComment)
+                            }
+                            .font(BeansFont.appFont(14, .semibold))
+                            .foregroundStyle(Color.beansLabel)
+                            .padding(.vertical, 12)
+                            .background {
+                                BeansGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                        }
+                        .buttonStyle(GlassPressButtonStyle(scale: 0.95))
                     }
                     .padding(14)
                     .background {
@@ -4175,6 +4199,10 @@ struct SettingsView: View {
             }
         }
         .onAppear { refreshCacheUsage() }
+        .sheet(isPresented: $showCacheList) {
+            NASCacheListView()
+                .environmentObject(theme)
+        }
     }
 
     /// 刷新缓存占用显示（后台计算，避免阻塞 UI）。
