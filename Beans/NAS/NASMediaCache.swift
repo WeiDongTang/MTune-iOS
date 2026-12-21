@@ -119,7 +119,7 @@ final class NASMediaCache {
     }
 
     private func doneURL(for fileURL: URL) -> URL {
-        URL(fileURL: fileURL).appendingPathExtension(Self.doneSuffix)
+        fileURL.appendingPathExtension(Self.doneSuffix)
     }
 
     // MARK: - 命中判定

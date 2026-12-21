@@ -237,7 +237,7 @@ final class OnlineStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                     throw NASStreamError.http(status)
                 }
                 rangeSupported = status == 206
-                totalLength = totalLength(from: response)
+                totalLength = parseTotalLength(from: response)
                     ?? (response.expectedContentLength > 0 ? Int64(response.expectedContentLength) : nil)
                 let mime = response.value(forHTTPHeaderField: "Content-Type")
                 contentType = NASAudioFormat.uti(fileExtension: cacheExtension, mime: mime)
@@ -340,7 +340,7 @@ final class OnlineStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         request.finishLoading()
     }
 
-    private func totalLength(from http: HTTPURLResponse?) -> Int64? {
+    private func parseTotalLength(from http: HTTPURLResponse?) -> Int64? {
         guard let raw = http?.value(forHTTPHeaderField: "Content-Range"),
               let slash = raw.lastIndex(of: "/") else { return nil }
         let tail = String(raw[raw.index(after: slash)...]).trimmingCharacters(in: .whitespaces)
