@@ -1526,7 +1526,22 @@ final class PlayerManager: NSObject, ObservableObject {
             } else {
                 finalHeaders = [:]
             }
-            item = onlinePlayerItem(url: url, headers: finalHeaders, song: loadedSong)
+            // 第三方音源是带时效 token 的直链，缓存它毫无意义（下次播放会命中
+            // 已过期的音频），且第三方走 OnlineStreamLoader 会连带破坏「官方源失败
+            // → 回退第三方」的重试链（第三方也失败被直接跳过）。故第三方音源一律
+            // 走原生 AVPlayerItem，不进「播放即缓存」，保留完整回退语义。
+            if isThirdParty {
+                if finalHeaders.isEmpty {
+                    item = AVPlayerItem(url: url)
+                } else {
+                    let asset = AVURLAsset(url: url, options: [
+                        "AVURLAssetHTTPHeaderFieldsKey": finalHeaders
+                    ])
+                    item = AVPlayerItem(asset: asset)
+                }
+            } else {
+                item = onlinePlayerItem(url: url, headers: finalHeaders, song: loadedSong)
+            }
         }
         let player = AVPlayer(playerItem: item)
         // QQ CDN 返回的首包较小，避免 AVPlayer 为了预缓冲过久而表现为
