@@ -128,12 +128,18 @@ final class NASMediaCache {
     // MARK: - 命中判定
 
     /// 返回命中缓存的完整文件 URL；未命中或开关关闭时返回 nil。
+    /// 额外校验数据文件大小 > 0：修复前（build16）曾因 weak self 导致「空文件/半截文件」
+    /// 仍被写下 .done 标记，这里把这类脏缓存视为未命中，让播放走网络并重新缓存，
+    /// 达到自愈效果。
     func cachedFile(domain: Domain, key: String, ext: String) -> URL? {
         guard isEnabled(domain) else { return nil }
         let file = fileURL(domain: domain, key: key, ext: ext)
         let fm = FileManager.default
         guard fm.fileExists(atPath: file.path),
               fm.fileExists(atPath: doneURL(for: file).path) else { return nil }
+        // 数据文件大小必须 > 0，否则判为脏缓存（历史 bug 产物），走网络重建。
+        let size = (try? fm.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 0 else { return nil }
         return file
     }
 
@@ -395,7 +401,10 @@ final class CacheWriter {
     }
 
     func write(_ data: Data) {
-        ioQueue.async { [handle] in
+        // 统一通过 self 访问 handle，且与 finish 同在共享 ioQueue 上串行执行，
+        // 保证「所有 write → flush → close」顺序天然成立，不会在已关闭句柄上写。
+        ioQueue.async { [self] in
+            guard handle != nil else { return }
             handle?.write(data)
         }
     }
@@ -420,10 +429,14 @@ final class CacheWriter {
         let handlers = finishHandlers
         finishHandlers = []
         stateLock.unlock()
-        ioQueue.async { [fileURL, doneURL, ioQueue, weak self] in
-            self?.handle?.synchronizeFile()
-            try? self?.handle?.close()
-            self?.handle = nil
+        // 强持有 self（而非 weak）：CacheWriter 在 streamOnce 返回后无其他强引用，
+        // 若这里用 weak，实例会被立即释放，导致 handle 不 close、字节不 flush，
+        // 却仍写下 .done —— 制造「不完整的完整缓存」，第二次播放命中即读坏数据
+        // 从而无法播放。强持有保证 flush + close 一定先于写 .done 完成。
+        ioQueue.async { [self, fileURL, doneURL, ioQueue] in
+            handle?.synchronizeFile()
+            try? handle?.close()
+            handle = nil
             // 关句柄后再读最终大小，保证字节全部落盘。
             let finalSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value ?? 0
             if keepFile {
