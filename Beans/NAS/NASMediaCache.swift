@@ -226,7 +226,7 @@ final class NASMediaCache {
     /// 写入完成时登记元信息（由两个 loader 在 markComplete 后调用）。
     func recordEntry(identifier: String, domain: Domain, title: String, artist: String,
                      album: String, duration: TimeInterval, sourceRaw: String, fee: Int, ext: String) {
-        let file = fileURL(domain: domain, key: cacheKey(identifier), ext: ext)
+        let file = fileURL(domain: domain, key: Self.cacheKey(identifier), ext: ext)
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
         ioQueue.async {
             var entries = self.loadIndex(for: domain)
@@ -243,7 +243,7 @@ final class NASMediaCache {
     func entries(for domain: Domain) -> [CacheEntry] {
         let fm = FileManager.default
         return loadIndex(for: domain).filter { entry in
-            let file = fileURL(domain: domain, key: cacheKey(entry.identifier), ext: entry.ext)
+            let file = fileURL(domain: domain, key: Self.cacheKey(entry.identifier), ext: entry.ext)
             return fm.fileExists(atPath: file.path)
         }
     }
@@ -251,7 +251,7 @@ final class NASMediaCache {
     /// 删除单条缓存（文件 + 完整标记 + 索引）。
     func removeEntry(_ entry: CacheEntry) {
         guard let domain = Domain(rawValue: entry.domain) else { return }
-        let file = fileURL(domain: domain, key: cacheKey(entry.identifier), ext: entry.ext)
+        let file = fileURL(domain: domain, key: Self.cacheKey(entry.identifier), ext: entry.ext)
         ioQueue.async {
             try? FileManager.default.removeItem(at: file)
             try? FileManager.default.removeItem(at: self.doneURL(for: file))
