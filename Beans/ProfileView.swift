@@ -1619,6 +1619,10 @@ struct SettingsView: View {
     @AppStorage(ThirdPartyAudioQuality.storageKey) private var thirdPartyAudioQualityRaw = ThirdPartyAudioQuality.kb320.rawValue
     @AppStorage(NetworkAudioQuality.wifiThirdPartyKey) private var wifiThirdPartyAudioQualityRaw = ThirdPartyAudioQuality.flac.rawValue
     @AppStorage(NetworkAudioQuality.cellularThirdPartyKey) private var cellularThirdPartyAudioQualityRaw = ThirdPartyAudioQuality.kb320.rawValue
+    // v2.1.1：播放缓存设置（NAS / 在线独立开关 + 上限）。
+    @AppStorage(NASMediaCache.nasEnabledKey) private var nasCacheEnabled = true
+    @AppStorage(NASMediaCache.onlineEnabledKey) private var onlineCacheEnabled = true
+    @AppStorage(NASMediaCache.limitKey) private var cacheLimitRaw = ""
     @ObservedObject private var platformPrefs = PlatformPreferenceStore.shared
     @ObservedObject private var qqAuth = QQMusicAuth.shared
     @ObservedObject private var kugouAuth = KugouMusicAuth.shared
@@ -1648,6 +1652,10 @@ struct SettingsView: View {
     @State private var backupIncludeWallpapers = false
     @State private var backupMessage: String?
     @State private var clearingImageCache = false
+    /// 缓存管理（v2.1.1）：NAS/在线播放缓存。
+    @State private var cacheExpanded = false
+    @State private var cacheUsageText = ""
+    @State private var clearingMediaCache = false
     @State private var showAccountHub = false
     @State private var showFeedback = false
     @State private var checkingUpdate = false
@@ -2228,12 +2236,13 @@ struct SettingsView: View {
     private var showPlaybackSettings: Bool { settingsMatches("播放 触感 锁屏 灵动岛 收藏") }
     private var showEqualizerSettings: Bool { settingsMatches("均衡器 音效") }
     private var showBackupSettings: Bool { settingsMatches("备份 恢复 导出 导入 缓存") }
+    private var showCacheSettings: Bool { settingsMatches("缓存 存储 清理 空间 NAS缓存 在线缓存") }
     private var showChangelogSettings: Bool { settingsMatches("更新 日志 版本") }
     private var showSupportSettings: Bool { settingsMatches("帮助 反馈 声明 检查更新") }
     private var hasSettingsSearchResults: Bool {
         showAccountSettings || showAppearanceSettings || showPlatformSettings
             || showDynamicWallpaperSettings || showAudioSettings || showPlaybackSettings || showEqualizerSettings
-            || showBackupSettings || showChangelogSettings || showSupportSettings
+            || showBackupSettings || showChangelogSettings || showSupportSettings || showCacheSettings
     }
 
     @ViewBuilder
@@ -2264,10 +2273,12 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var utilitySettingsGroup: some View {
-        if showBackupSettings || showChangelogSettings || showSupportSettings {
+        if showBackupSettings || showCacheSettings || showChangelogSettings || showSupportSettings {
             SettingsCatalogGroup {
                 if showBackupSettings { backupSection }
-                if showBackupSettings && (showChangelogSettings || showSupportSettings) { catalogDivider }
+                if showBackupSettings && (showCacheSettings || showChangelogSettings || showSupportSettings) { catalogDivider }
+                if showCacheSettings { cacheSection }
+                if showCacheSettings && (showChangelogSettings || showSupportSettings) { catalogDivider }
                 if showChangelogSettings { changelogSection }
                 if showChangelogSettings && showSupportSettings { catalogDivider }
                 if showSupportSettings { settingsSupportSection }
@@ -4028,6 +4039,162 @@ struct SettingsView: View {
             }
             }
         }
+    }
+
+    /// v2.1.1：播放缓存管理（NAS / 在线独立开关 + 上限 + 占用 + 清理）。
+    private var cacheSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                BeansHaptics.select()
+                cacheExpanded.toggle()
+                if cacheExpanded { refreshCacheUsage() }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "internaldrive.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.beansAmber)
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("缓存管理")
+                            .font(BeansFont.appFont(15))
+                            .foregroundStyle(Color.beansLabel)
+                        if !cacheUsageText.isEmpty {
+                            Text(cacheUsageText)
+                                .font(BeansFont.appFont(11))
+                                .foregroundStyle(Color.beansComment)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: cacheExpanded ? "chevron.up" : "chevron.down")
+                        .foregroundStyle(Color.beansComment)
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 14)
+            }
+            .buttonStyle(.plain)
+
+            if cacheExpanded {
+                VStack(spacing: 12) {
+                    // 开关区
+                    VStack(spacing: 0) {
+                        Toggle("缓存 NAS 歌曲", isOn: $nasCacheEnabled)
+                            .tint(Color.beansAmber)
+                            .font(BeansFont.appFont(13))
+                        Divider().opacity(0.35)
+                        Toggle("缓存在线歌曲", isOn: $onlineCacheEnabled)
+                            .tint(Color.beansAmber)
+                            .font(BeansFont.appFont(13))
+                    }
+                    .padding(14)
+                    .background {
+                        BeansGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+
+                    // 缓存上限选择
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("缓存上限")
+                            .font(BeansFont.appFont(13, .semibold))
+                            .foregroundStyle(Color.beansLabel)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(NASMediaCache.Limit.allCases) { limit in
+                                    let selected = cacheLimitRaw == limit.rawValue
+                                    Button {
+                                        cacheLimitRaw = limit.rawValue
+                                        NASMediaCache.shared.evictIfNeeded(limit: limit)
+                                        refreshCacheUsage()
+                                        BeansHaptics.select()
+                                    } label: {
+                                        Text(limit.title)
+                                            .font(BeansFont.appFont(12, selected ? .semibold : .medium))
+                                            .foregroundStyle(selected ? Color.beansAmber : Color.beansLabel)
+                                            .padding(.horizontal, 12)
+                                            .frame(height: 31)
+                                            .background { liquidQualityOptionBackground(selected: selected) }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        if cacheLimitRaw.isEmpty {
+                            Text("未设置上限（等同不限制）。选择一项后即生效。")
+                                .font(BeansFont.appFont(11))
+                                .foregroundStyle(Color.beansComment)
+                        }
+                    }
+                    .padding(14)
+                    .background {
+                        BeansGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+
+                    // 占用显示 + 清理
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("已占用空间")
+                                .font(BeansFont.appFont(13))
+                                .foregroundStyle(Color.beansLabel)
+                            Spacer()
+                            Text(cacheUsageText.isEmpty ? "点击上方展开后自动计算" : cacheUsageText)
+                                .font(BeansFont.appFont(12, .semibold))
+                                .foregroundStyle(Color.beansAmber)
+                        }
+                        Button {
+                            guard !clearingMediaCache else { return }
+                            clearingMediaCache = true
+                            NASMediaCache.shared.clearAll()
+                            refreshCacheUsage()
+                            clearingMediaCache = false
+                            BeansHaptics.success()
+                            ToastCenter.shared.show("已清理全部播放缓存")
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: clearingMediaCache ? "arrow.triangle.2.circlepath" : "trash")
+                                Text(clearingMediaCache ? "清理中…" : "清理全部播放缓存")
+                            }
+                            .font(BeansFont.appFont(14, .semibold))
+                            .foregroundStyle(Color.red)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background {
+                                BeansGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                        }
+                        .buttonStyle(GlassPressButtonStyle(scale: 0.95))
+                        .disabled(clearingMediaCache)
+                    }
+                    .padding(14)
+                    .background {
+                        BeansGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+
+                    Text("缓存的是实际播放的音频文件，音质跟随播放音质。缓存命中后直接读本地，不再消耗流量。")
+                        .font(BeansFont.appFont(11))
+                        .foregroundStyle(Color.beansComment)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .onAppear { refreshCacheUsage() }
+    }
+
+    /// 刷新缓存占用显示（后台计算，避免阻塞 UI）。
+    private func refreshCacheUsage() {
+        DispatchQueue.global(qos: .utility).async {
+            let usage = NASMediaCache.shared.totalUsage()
+            let text = Self.formatCacheUsage(usage)
+            DispatchQueue.main.async {
+                cacheUsageText = text
+            }
+        }
+    }
+
+    private static func formatCacheUsage(_ usage: NASMediaCache.Usage) -> String {
+        let mb = Double(usage.bytes) / (1024 * 1024)
+        if usage.count == 0 { return "0 首" }
+        if mb >= 1024 {
+            return String(format: "%.1f GB · %d 首", mb / 1024, usage.count)
+        }
+        return String(format: "%.1f MB · %d 首", mb, usage.count)
     }
 
     private func backupActionButton(icon: String, title: String, action: @escaping () -> Void) -> some View {

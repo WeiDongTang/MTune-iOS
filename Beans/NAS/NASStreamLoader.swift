@@ -53,6 +53,10 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     private let refresh: @MainActor () async throws -> NASPlayback
     private let baseConfiguration: URLSessionConfiguration
     private let lock = NSLock()
+    /// 缓存标识：nil 表示不缓存（如转码会话流或缓存关闭）；非 nil 时用其哈希做缓存文件名。
+    private let cacheIdentifier: String?
+    /// 缓存文件扩展名（用于落盘与命中判定）。
+    private let cacheExtension: String
 
     private var playback: NASPlayback
     private var invalidated = false
@@ -66,11 +70,15 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
     private var activeSessions: [StreamSession] = []
 
     init(playback: NASPlayback,
-         refresh: @escaping @MainActor () async throws -> NASPlayback) {
+         refresh: @escaping @MainActor () async throws -> NASPlayback,
+         cacheIdentifier: String? = nil,
+         cacheExtension: String = "mp3") {
         let id = UUID().uuidString
         self.proxyURL = URL(string: "\(Self.scheme)://stream/\(id)")!
         self.playback = playback
         self.refresh = refresh
+        self.cacheIdentifier = cacheIdentifier
+        self.cacheExtension = cacheExtension
         let configuration = URLSessionConfiguration.ephemeral
         // primuse：只靠 URL 里的 _sid / query 认证，不让 Cookie 存储插手。
         configuration.httpCookieStorage = nil
@@ -238,10 +246,24 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
 
     /// 打开一条流式请求，逐块 respond；响应头里的长度 / MIME / Range 支持情况
     /// 直接回填 contentInformationRequest（不再需要独立的 0-0 探测请求）。
+    ///
+    /// 缓存策略（v2.1.1）：
+    ///   * 若本地有该曲目的完整缓存，直接读本地文件交付（零流量），并刷新 LRU；
+    ///   * 否则向 NAS 拉流，同时边下边存到缓存文件，写完标记「完整」。
     private func streamOnce(_ request: AVAssetResourceLoadingRequest) async throws {
         let pb = readPlayback()
         let dataRequest = request.dataRequest
         let offset = max(0, dataRequest?.requestedOffset ?? 0)
+
+        // 缓存命中：整首已落盘，直接读本地，跳过网络。
+        if let identifier = cacheIdentifier,
+           let cached = NASMediaCache.shared.cachedFile(
+               domain: .nas,
+               key: NASMediaCache.cacheKey(identifier),
+               ext: cacheExtension) {
+            try await serveCachedFile(cached, request: request, offset: offset)
+            return
+        }
 
         // Range 头：探测请求取 0-0；「剩余全部」用开区间，避免依赖本地已知总长。
         let rangeHeader: String
@@ -263,13 +285,25 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         urlRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         urlRequest.setValue("MTune/3.3 (iOS)", forHTTPHeaderField: "User-Agent")
 
+        // 边下边写缓存（仅缓存「从头开始的完整流」，seek 中段请求不重复缓存）。
+        let shouldCache = cacheIdentifier != nil && offset == 0
+        let writer = shouldCache
+            ? NASMediaCache.shared.writer(
+                domain: .nas,
+                key: NASMediaCache.cacheKey(cacheIdentifier!),
+                ext: cacheExtension)
+            : nil
+
         let (session, stream) = makeStreamSession()
         // 无论正常结束还是抛错，都要把这条流式会话收掉。
         defer { retireStreamSession(session) }
         let task = session.session.dataTask(with: urlRequest)
         task.resume()
 
-        guard !request.isCancelled, !request.isFinished else { return }
+        guard !request.isCancelled, !request.isFinished else {
+            writer?.discard()
+            return
+        }
 
         // 状态：首个事件必须是 response（拿到 HTTP 状态码与元信息），之后才处理数据。
         var sawResponse = false
@@ -286,17 +320,24 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         var respondedBytes: Int64 = 0
 
         for await event in stream {
-            if request.isCancelled || request.isFinished || isInvalidated() { return }
+            if request.isCancelled || request.isFinished || isInvalidated() {
+                writer?.discard()
+                return
+            }
             switch event {
             case .response(let rawResponse):
                 guard !sawResponse else { continue }
                 sawResponse = true
                 guard let response = rawResponse as? HTTPURLResponse else {
+                    writer?.discard()
                     throw NASStreamError.invalidResponse
                 }
                 http = response
                 status = response.statusCode
-                if status >= 400 { throw NASStreamError.http(status) }
+                if status >= 400 {
+                    writer?.discard()
+                    throw NASStreamError.http(status)
+                }
                 rangeSupported = status == 206
                 totalLength = Self.totalLength(from: response)
                     ?? (response.expectedContentLength > 0 ? Int64(response.expectedContentLength) : nil)
@@ -310,6 +351,7 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                 }
                 // 探测请求（只问元数据）：拿到响应头即可收尾。
                 if dataRequest == nil {
+                    writer?.discard()
                     request.finishLoading()
                     return
                 }
@@ -322,6 +364,7 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                     if headBuffer.count >= 64 {
                         headChecked = true
                         if let code = Self.failureCode(in: headBuffer, http: http, status: status) {
+                            writer?.discard()
                             if Self.renewsSession(after: code) {
                                 throw NASStreamError.server(code)
                             }
@@ -341,12 +384,15 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                 guard !chunk.isEmpty else { continue }
                 dataRequest!.respond(with: chunk)
                 respondedBytes += Int64(chunk.count)
+                // 边下边存（只写跳过 offset 后的有效音频字节）。
+                writer?.write(chunk)
 
             case .done(let error):
                 if !headChecked {
                     // 短响应（如 <64 字节的 JSON 错误信封）：在流结束前补一次识别。
                     headChecked = true
                     if let code = Self.failureCode(in: headBuffer, http: http, status: status) {
+                        writer?.discard()
                         if Self.renewsSession(after: code) {
                             throw NASStreamError.server(code)
                         }
@@ -354,22 +400,79 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                     }
                 }
                 if let error = error as? URLError, error.code != URLError.Code.cancelled {
+                    writer?.discard()
                     throw NASStreamError.unreachable(pb.url.host ?? "unknown")
                 }
                 if let error {
+                    writer?.discard()
                     throw error
                 }
                 if respondedBytes == 0 {
+                    writer?.discard()
                     throw NASStreamError.invalidResponse
                 }
+                // 完整落盘：标记完成并触发上限淘汰。
+                writer?.close()
+                writer?.markComplete()
+                NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
                 request.finishLoading()
                 return
             }
         }
         // 流在 done 前意外结束：按完成处理，避免播放器一直等待。
+        writer?.close()
+        writer?.markComplete()
+        NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
         if !request.isCancelled, !request.isFinished {
             request.finishLoading()
         }
+    }
+
+    /// 从本地缓存文件流式交付（命中缓存时使用），支持 Range。
+    private func serveCachedFile(_ fileURL: URL, request: AVAssetResourceLoadingRequest, offset: Int64) async throws {
+        NASMediaCache.shared.touch(fileURL)
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            throw NASStreamError.invalidResponse
+        }
+        defer { try? handle.close() }
+
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let totalLength = fileSize
+        let dataRequest = request.dataRequest
+
+        // 回填元信息。
+        if let info = request.contentInformationRequest {
+            info.contentType = NASAudioFormat.uti(fileExtension: cacheExtension, mime: nil)
+            info.contentLength = max(1, totalLength)
+            info.isByteRangeAccessSupported = true
+        }
+        // 探测请求（只问元数据）。
+        if dataRequest == nil {
+            request.finishLoading()
+            return
+        }
+
+        let requestedLength = dataRequest!.requestsAllDataToEndOfResource
+            ? totalLength - offset
+            : Int64(dataRequest!.requestedLength)
+        let end = min(totalLength, offset + max(0, requestedLength))
+
+        // 逐块读本地文件交付。
+        try handle.seek(toOffset: UInt64(offset))
+        var pos = offset
+        let chunkSize: Int64 = 256 * 1024
+        while pos < end {
+            if request.isCancelled || request.isFinished { return }
+            let remaining = end - pos
+            let readLen = min(chunkSize, remaining)
+            if let data = try? handle.read(upToCount: Int(readLen)), !data.isEmpty {
+                dataRequest!.respond(with: data)
+                pos += Int64(data.count)
+            } else {
+                break
+            }
+        }
+        request.finishLoading()
     }
 
     // MARK: - 状态读写
