@@ -3,7 +3,7 @@
 一款可自托管的 iOS 音乐播放器：把群晖 / 飞牛 NAS 里的音乐，以及第三方在线音源，收进同一个播放器。
 
 - 最低支持 iOS 16.0，适配 iPhone / iPad 与 CarPlay。
-- 当前版本 **2.1.1（build 1）**。
+- 当前版本 **2.1.1**（build 号见 `project.yml` 的 `CURRENT_PROJECT_VERSION`，每次构建递增）。
 - 基于开源项目 [Beans-Music](https://github.com/XIaodou0416/Beans-Music)（MIT）修改而来，面向「音乐主要存在自家 NAS 里」的用户：装上即可连接 NAS 播放，也可按需接入第三方音源、下载到本地。
 
 ---
@@ -28,6 +28,30 @@
 3. 首次连接局域网 NAS 时，按系统提示允许「本地网络」权限。
 
 产物为未签名 IPA（`CODE_SIGNING_ALLOWED=NO`），iOS 不允许直接安装，需自行签名重签后使用。这是 Sideload 分发方式，与 App Store 无关。
+
+---
+
+## 构建与发布
+
+未签名 IPA 由 GitHub Actions（`macos-26` runner）在每次推送 `main` 分支时自动构建并发布到 [Releases](https://github.com/WeiDongTang/MTune-iOS/releases)。
+
+> **⚠️ 发布采用「不可变版本存档」策略，发版钥匙是 build 号：**
+>
+> 每次发布用 `v<版本>-build<build号>` 作为唯一 tag（如 `v2.1.1-build16`），
+> **tag 已存在就跳过、绝不覆盖**。
+>
+> 因此，**改动代码后如果想让新构建真正产出一个新的 ipa，必须先把 `project.yml` 里的
+> `CURRENT_PROJECT_VERSION` 递增**（如 `15` → `16`），否则 build 号没变、
+> 对应 tag 已存在，构建虽成功但不会生成新产物。
+
+发版步骤：
+
+1. 编辑 `project.yml`，递增 `targets.MTune.settings.base` 下的 `CURRENT_PROJECT_VERSION`（build 号 +1）；
+   版本号 `MARKETING_VERSION` 按需修改（修 Bug +0.0.1，新功能 +0.1 清空补丁位）。
+2. 提交并推送到 `main`，自动触发构建。
+3. 构建完成后，在 Releases 里出现新 tag `v<版本>-build<build号>` 及 `MTune-unsigned-v<版本>-build<build号>.ipa`。
+
+完整规则见 [`VERSIONING.md`](VERSIONING.md)。
 
 ---
 
