@@ -828,7 +828,7 @@ struct DiscoverView: View {
         let isCurrent = player.currentSong?.identityKey == song.identityKey
         ZStack {
             if isCurrent && player.isPlaying {
-                NowPlayingIndicator()
+                NowPlayingIndicator(isPlaying: player.isPlaying)
                     .frame(width: 24, height: 24)
                     .background(.black.opacity(0.45), in: Circle())
             } else {

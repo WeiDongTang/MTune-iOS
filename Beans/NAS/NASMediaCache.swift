@@ -163,7 +163,7 @@ final class NASMediaCache {
                 lock.unlock()
                 return nil
             }
-            writer.onFinish = { [weak self] in
+            writer.addFinishHandler { [weak self] _ in
                 guard let self else { return }
                 self.lock.lock()
                 self.activeWriterKeys.remove(key)
@@ -223,28 +223,30 @@ final class NASMediaCache {
         }
     }
 
-    /// 写入完成时登记元信息（由两个 loader 在 markComplete 后调用）。
+    /// 写入完成时登记元信息（由两个 loader 在 markComplete 完成后调用）。
+    /// sizeBytes 由调用方传入（来自 CacheWriter 关句柄后读到的最终大小），
+    /// 避免在此处读文件时写入尚未完全落盘而读到 0。
     func recordEntry(identifier: String, domain: Domain, title: String, artist: String,
-                     album: String, duration: TimeInterval, sourceRaw: String, fee: Int, ext: String) {
-        let file = fileURL(domain: domain, key: Self.cacheKey(identifier), ext: ext)
-        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+                     album: String, duration: TimeInterval, sourceRaw: String, fee: Int, ext: String,
+                     sizeBytes: Int64) {
         ioQueue.async {
             var entries = self.loadIndex(for: domain)
             entries.removeAll { $0.identifier == identifier }
             entries.append(CacheEntry(identifier: identifier, domain: domain.rawValue,
                                       title: title, artist: artist, album: album,
                                       duration: duration, sourceRaw: sourceRaw, fee: fee,
-                                      ext: ext, sizeBytes: size, addedAt: Date()))
+                                      ext: ext, sizeBytes: sizeBytes, addedAt: Date()))
             self.saveIndex(entries, for: domain)
         }
     }
 
-    /// 读取某个域的缓存列表（只返回文件仍在的记录）。
+    /// 读取某个域的缓存列表（只返回「文件 + 完整标记」都存在的记录，
+    /// 半截文件/未写完整标记的不显示）。
     func entries(for domain: Domain) -> [CacheEntry] {
         let fm = FileManager.default
         return loadIndex(for: domain).filter { entry in
             let file = fileURL(domain: domain, key: Self.cacheKey(entry.identifier), ext: entry.ext)
-            return fm.fileExists(atPath: file.path)
+            return fm.fileExists(atPath: file.path) && fm.fileExists(atPath: doneURL(for: file).path)
         }
     }
 
@@ -368,8 +370,11 @@ final class CacheWriter {
     private let ioQueue: DispatchQueue
     /// 持有 handle 直到 close 块在 ioQueue 上执行完毕，防止提前释放。
     private var handle: FileHandle?
-    /// 结束回调（markComplete / discard 之后触发一次），用于释放写入登记。
-    var onFinish: (() -> Void)?
+    /// 结束回调集合（markComplete / discard 之后逐个触发），
+    /// 每个回调带最终文件字节数（仅 keepFile 时有效，discard 时为 0）。
+    /// 用集合而非单个闭包，让「释放写入登记」与「登记缓存索引」等
+    /// 多个关注方互不覆盖。
+    private var finishHandlers: [(Int64) -> Void] = []
 
     private var finished = false
     private let stateLock = NSLock()
@@ -382,13 +387,20 @@ final class CacheWriter {
         self.handle = try? FileHandle(forWritingTo: fileURL)
     }
 
+    /// 登记一个结束回调（线程安全）。
+    func addFinishHandler(_ handler: @escaping (Int64) -> Void) {
+        stateLock.lock()
+        finishHandlers.append(handler)
+        stateLock.unlock()
+    }
+
     func write(_ data: Data) {
         ioQueue.async { [handle] in
             handle?.write(data)
         }
     }
 
-    /// 完成：落盘 + 关句柄 + 写「完整」标记，最后触发 onFinish。
+    /// 完成：落盘 + 关句柄 + 写「完整」标记，最后触发所有结束回调（带最终大小）。
     func markComplete() {
         finish(keepFile: true)
     }
@@ -405,18 +417,23 @@ final class CacheWriter {
             return
         }
         finished = true
+        let handlers = finishHandlers
+        finishHandlers = []
         stateLock.unlock()
         ioQueue.async { [fileURL, doneURL, ioQueue, weak self] in
             self?.handle?.synchronizeFile()
             try? self?.handle?.close()
             self?.handle = nil
+            // 关句柄后再读最终大小，保证字节全部落盘。
+            let finalSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value ?? 0
             if keepFile {
                 FileManager.default.createFile(atPath: doneURL.path, contents: nil)
+                for handler in handlers { handler(finalSize) }
             } else {
                 try? FileManager.default.removeItem(at: fileURL)
                 try? FileManager.default.removeItem(at: doneURL)
+                for handler in handlers { handler(0) }
             }
-            self?.onFinish?()
             _ = ioQueue // 保留引用语义
         }
     }

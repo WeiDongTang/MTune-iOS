@@ -300,27 +300,35 @@ final class OnlineStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                     writer?.discard()
                     throw NASStreamError.invalidResponse
                 }
-                recordCacheEntry()
-                NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
+                finishCache(writer: writer)
                 request.finishLoading()
                 return
             }
         }
-        recordCacheEntry()
-        NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
+        finishCache(writer: writer)
         if !request.isCancelled, !request.isFinished {
             request.finishLoading()
         }
     }
 
-    private func recordCacheEntry() {
+    private func finishCache(writer: CacheWriter?) {
+        guard let writer else { return }
+        writer.addFinishHandler { [weak self] finalSize in
+            guard let self, finalSize > 0 else { return }
+            self.recordCacheEntry(sizeBytes: finalSize)
+            NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
+        }
+        writer.markComplete()
+    }
+
+    private func recordCacheEntry(sizeBytes: Int64) {
         NASMediaCache.shared.recordEntry(
             identifier: cacheIdentifier, domain: .online,
             title: cacheTitle.isEmpty ? "未命名" : cacheTitle,
             artist: cacheArtist, album: cacheAlbum,
             duration: cacheDuration,
             sourceRaw: cacheSourceRaw, fee: cacheFee,
-            ext: cacheExtension)
+            ext: cacheExtension, sizeBytes: sizeBytes)
     }
 
     private func serveCachedFile(_ fileURL: URL, request: AVAssetResourceLoadingRequest, offset: Int64) async throws {

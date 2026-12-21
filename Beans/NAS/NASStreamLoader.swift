@@ -425,23 +425,33 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                     writer?.discard()
                     throw NASStreamError.invalidResponse
                 }
-                // 完整落盘：标记完成并触发上限淘汰。
-                recordCacheEntry()
-                NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
+                // 完整落盘：关句柄 + 写「完整」标记，再登记索引（带最终大小）。
+                finishCache(writer: writer)
                 request.finishLoading()
                 return
             }
         }
         // 流在 done 前意外结束：按完成处理，避免播放器一直等待。
-        recordCacheEntry()
-        NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
+        finishCache(writer: writer)
         if !request.isCancelled, !request.isFinished {
             request.finishLoading()
         }
     }
 
+    /// 缓存写满：先 markComplete（flush + 关句柄 + 写 .done），拿到最终大小后登记索引，
+    /// 最后触发上限淘汰。保证「只有真正写完整、有 .done 标记的才登记为缓存」。
+    private func finishCache(writer: CacheWriter?) {
+        guard let identifier = cacheIdentifier, let writer else { return }
+        writer.addFinishHandler { [weak self] finalSize in
+            guard let self, finalSize > 0 else { return }
+            self.recordCacheEntry(sizeBytes: finalSize)
+            NASMediaCache.shared.evictIfNeeded(limit: NASMediaCache.shared.currentLimit)
+        }
+        writer.markComplete()
+    }
+
     /// 缓存写满后登记索引元信息（供缓存列表页查看 / 播放 / 单独删除）。
-    private func recordCacheEntry() {
+    private func recordCacheEntry(sizeBytes: Int64) {
         guard let identifier = cacheIdentifier else { return }
         NASMediaCache.shared.recordEntry(
             identifier: identifier, domain: .nas,
@@ -449,7 +459,7 @@ final class NASStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
             artist: cacheArtist, album: cacheAlbum,
             duration: cacheDuration,
             sourceRaw: "netease", fee: 0,
-            ext: cacheExtension)
+            ext: cacheExtension, sizeBytes: sizeBytes)
     }
 
     /// 从本地缓存文件流式交付（命中缓存时使用），支持 Range。

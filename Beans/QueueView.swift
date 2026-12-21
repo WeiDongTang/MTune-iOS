@@ -90,7 +90,7 @@ struct QueueView: View {
 
                 if isCurrent {
                     if player.isPlaying {
-                        NowPlayingIndicator()
+                        NowPlayingIndicator(isPlaying: player.isPlaying)
                     } else {
                         Image(systemName: "pause.fill")
                             .font(.system(size: 12))

@@ -1749,7 +1749,10 @@ struct QRCodeView: View {
 
 struct NowPlayingIndicator: View {
     @EnvironmentObject private var theme: ThemeStore
-    @State private var animating = false
+    /// 是否处于播放态。由父级传入稳定的 `player.isPlaying`，
+    /// 不再用 onAppear/onDisappear 切 @State —— LazyVStack/List 滚动复用行时
+    /// 会反复触发 onDisappear/onAppear，导致竖条塌陷再弹起（来回跳动）。
+    var isPlaying: Bool = true
 
     private let barScales: [CGFloat] = [0.62, 1.0, 0.78]
 
@@ -1764,20 +1767,20 @@ struct NowPlayingIndicator: View {
                     // being reused, which looked like a floating waveform.
                     .frame(width: 3, height: 14)
                     .scaleEffect(
-                        y: animating ? barScales[index] : 0.36,
+                        y: isPlaying ? barScales[index] : 0.36,
                         anchor: .bottom
                     )
                     .animation(
-                        .easeInOut(duration: 0.35)
-                            .repeatForever(autoreverses: true)
-                            .delay(Double(index) * 0.12),
-                        value: animating
+                        isPlaying
+                            ? .easeInOut(duration: 0.35)
+                                .repeatForever(autoreverses: true)
+                                .delay(Double(index) * 0.12)
+                            : .easeInOut(duration: 0.2),
+                        value: isPlaying
                     )
             }
         }
         .frame(height: 16)
-        .onAppear { animating = true }
-        .onDisappear { animating = false }
     }
 }
 

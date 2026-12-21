@@ -89,7 +89,7 @@ struct SongCell: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("正在下载 \(download.title)")
             } else if isCurrent && player.isPlaying {
-                NowPlayingIndicator()
+                NowPlayingIndicator(isPlaying: player.isPlaying)
             } else {
                 Text(song.formattedDuration)
                     .font(BeansFont.appFont(12, .regular, .monospaced))
