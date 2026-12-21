@@ -809,9 +809,6 @@ final class PlayerManager: NSObject, ObservableObject {
         // v3.3.3：切歌时释放上一首 NAS 的资源加载器并取消在途请求。
         nasStreamLoader?.invalidate()
         nasStreamLoader = nil
-        // v2.1.1：同样释放在线缓存的资源加载器。
-        onlineStreamLoader?.invalidate()
-        onlineStreamLoader = nil
         // v3.3.5：切歌即清空上一首 NAS 封面，避免新歌先显示旧图。
         nasArtworkURL = nil
         // v3.3.8：切歌清理上一首的锁屏通知 / 车载歌词，避免新歌先显示旧歌词。
@@ -1020,8 +1017,6 @@ final class PlayerManager: NSObject, ObservableObject {
     // MARK: - NAS 播放（v3.3.3 按 primuse 重做）
     /// AVURLAsset 不 retain resourceLoader delegate，必须由本类强引用到切歌。
     private var nasStreamLoader: NASStreamLoader?
-    /// 在线音源「播放即缓存」加载器（v2.1.1）。与 nasStreamLoader 同类，需强引用到切歌。
-    private var onlineStreamLoader: OnlineStreamLoader?
     /// v3.3.5：当前 NAS 曲目的本地封面（file://）。NAS 封面带鉴权头，通用图片链路
     /// 无法直接加载，故由 NASArtworkStore 落盘后把 URL 发布给播放页 / 锁屏 / mini 条。
     /// 切歌时清空，非 NAS 曲目恒为 nil，不影响在线歌曲的自定义封面逻辑。
@@ -1040,16 +1035,7 @@ final class PlayerManager: NSObject, ObservableObject {
                 NASService.shared.invalidateSessions()
                 return try await NASService.shared.playback(for: item)
             }
-            let loader = NASStreamLoader(
-                playback: playback,
-                refresh: refresh,
-                cacheIdentifier: item.key,
-                cacheExtension: item.container?.lowercased() ?? "mp3",
-                cacheTitle: item.title,
-                cacheArtist: item.artist,
-                cacheAlbum: item.album,
-                cacheDuration: item.duration
-            )
+            let loader = NASStreamLoader(playback: playback, refresh: refresh)
             await MainActor.run {
                 guard generation == self.loadGeneration else {
                     loader.invalidate()
@@ -1493,6 +1479,7 @@ final class PlayerManager: NSObject, ObservableObject {
         // 这些地址在低系统上如果缺少 Referer/Cookie，常见表现是先进入
         // playing，随后以 AVFoundation -11849 失败。
         let item: AVPlayerItem
+        var playbackHeaders: [String: String] = [:]
         if let nasLoader {
             // v3.3.3：NAS 曲目统一走自定义资源加载器。AVFoundation 直接请求
             // 自定义 scheme，由 NASStreamLoader 用 URLSession 带鉴权头取流；
@@ -1500,48 +1487,44 @@ final class PlayerManager: NSObject, ObservableObject {
             let asset = AVURLAsset(url: nasLoader.proxyURL)
             asset.resourceLoader.setDelegate(nasLoader, queue: nasLoader.loaderQueue)
             item = AVPlayerItem(asset: asset)
+        } else if !extraHeaders.isEmpty {
+            // 其它需要自定义头的在线音源（QQ CDN 等）仍沿用原有注入方式。
+            let asset = AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": extraHeaders
+            ])
+            item = AVPlayerItem(asset: asset)
+        } else if isQQAudioHost(url.host) {
+            playbackHeaders = [
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:80.0) Gecko/20100101 Firefox/80.0",
+                "Referer": "https://y.qq.com/",
+            ]
+            let cookie = QQMusicAuth.shared.cookieHeader
+            if !cookie.isEmpty {
+                playbackHeaders["Cookie"] = cookie
+            }
+            let asset = AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": playbackHeaders
+            ])
+            item = AVPlayerItem(asset: asset)
+        } else if url.host?.contains("kugou.com") == true || url.host?.contains("kgimg.com") == true {
+            playbackHeaders = [
+                "User-Agent": "Android15-1070-11440-46-0-DiscoveryDRADProtocol-wifi",
+                "Referer": "https://www.kugou.com/",
+            ]
+            let cookie = KugouMusicAuth.shared.cookieHeader
+            if !cookie.isEmpty { playbackHeaders["Cookie"] = cookie }
+            let asset = AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": playbackHeaders
+            ])
+            item = AVPlayerItem(asset: asset)
+        } else if loadedSong.source == .bilibili || isBilibiliAudioHost(url.host) {
+            playbackHeaders = BilibiliAPI.headers
+            let asset = AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": playbackHeaders
+            ])
+            item = AVPlayerItem(asset: asset)
         } else {
-            // 在线音源：先归一化出最终 headers，再统一判断是否走「播放即缓存」。
-            let finalHeaders: [String: String]
-            if !extraHeaders.isEmpty {
-                finalHeaders = extraHeaders
-            } else if isQQAudioHost(url.host) {
-                var h = [
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:80.0) Gecko/20100101 Firefox/80.0",
-                    "Referer": "https://y.qq.com/",
-                ]
-                let cookie = QQMusicAuth.shared.cookieHeader
-                if !cookie.isEmpty { h["Cookie"] = cookie }
-                finalHeaders = h
-            } else if url.host?.contains("kugou.com") == true || url.host?.contains("kgimg.com") == true {
-                var h = [
-                    "User-Agent": "Android15-1070-11440-46-0-DiscoveryDRADProtocol-wifi",
-                    "Referer": "https://www.kugou.com/",
-                ]
-                let cookie = KugouMusicAuth.shared.cookieHeader
-                if !cookie.isEmpty { h["Cookie"] = cookie }
-                finalHeaders = h
-            } else if loadedSong.source == .bilibili || isBilibiliAudioHost(url.host) {
-                finalHeaders = BilibiliAPI.headers
-            } else {
-                finalHeaders = [:]
-            }
-            // 第三方音源是带时效 token 的直链，缓存它毫无意义（下次播放会命中
-            // 已过期的音频），且第三方走 OnlineStreamLoader 会连带破坏「官方源失败
-            // → 回退第三方」的重试链（第三方也失败被直接跳过）。故第三方音源一律
-            // 走原生 AVPlayerItem，不进「播放即缓存」，保留完整回退语义。
-            if isThirdParty {
-                if finalHeaders.isEmpty {
-                    item = AVPlayerItem(url: url)
-                } else {
-                    let asset = AVURLAsset(url: url, options: [
-                        "AVURLAssetHTTPHeaderFieldsKey": finalHeaders
-                    ])
-                    item = AVPlayerItem(asset: asset)
-                }
-            } else {
-                item = onlinePlayerItem(url: url, headers: finalHeaders, song: loadedSong)
-            }
+            item = AVPlayerItem(url: url)
         }
         let player = AVPlayer(playerItem: item)
         // QQ CDN 返回的首包较小，避免 AVPlayer 为了预缓冲过久而表现为
@@ -2215,39 +2198,6 @@ final class PlayerManager: NSObject, ObservableObject {
         return host.contains("qq.com")
             || host.contains("qqmusic")
             || host.contains("ptqqmusic")
-    }
-
-    /// 在线音源取流：缓存开启时走 OnlineStreamLoader（播放即缓存），
-    /// 否则保持原 AVURLAsset + 私有 header key 注入。
-    private func onlinePlayerItem(url: URL, headers: [String: String], song: Song) -> AVPlayerItem {
-        guard NASMediaCache.shared.onlineEnabled else {
-            if headers.isEmpty {
-                return AVPlayerItem(url: url)
-            }
-            let asset = AVURLAsset(url: url, options: [
-                "AVURLAssetHTTPHeaderFieldsKey": headers
-            ])
-            return AVPlayerItem(asset: asset)
-        }
-        // 缓存扩展名：优先取 URL 后缀，否则按源兜底 mp3。
-        let ext = url.pathExtension.isEmpty ? "mp3" : url.pathExtension.lowercased()
-        let loader = OnlineStreamLoader(
-            sourceURL: url,
-            headers: headers,
-            cacheIdentifier: song.identityKey,
-            cacheExtension: ext,
-            cacheTitle: song.name,
-            cacheArtist: song.artists,
-            cacheAlbum: song.album,
-            cacheDuration: song.duration,
-            cacheSourceRaw: song.source.rawValue,
-            cacheFee: song.fee
-        )
-        onlineStreamLoader?.invalidate()
-        onlineStreamLoader = loader
-        let asset = AVURLAsset(url: loader.proxyURL)
-        asset.resourceLoader.setDelegate(loader, queue: loader.loaderQueue)
-        return AVPlayerItem(asset: asset)
     }
 
     private func removeCurrentObservers() {
